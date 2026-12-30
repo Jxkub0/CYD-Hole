@@ -1,1 +1,42 @@
 # CYD-Hole
+Network-wide ad blocker (DNS sinkhole) for the ESP32-2432S028 "Cheap Yellow Display", with a Pi-hole style touch UI.
+Not affiliated with Pi-hole.
+
+![Screens](previews/sheet-1.png)
+
+## Flash
+`cyd-hole.bin` is a complete image (bootloader + app + blocklist). Write it at address **0x0**:
+
+    pip install esptool
+    esptool --chip esp32 --baud 460800 write-flash 0x0 cyd-hole.bin
+
+Or use a browser flasher such as https://espressif.github.io/esptool-js/ (Chrome/Edge) with address `0x0`.
+If it won't connect, hold BOOT while it says "Connecting". Flashing erases saved settings.
+
+## Set up
+1. Pick your 2.4 GHz Wi-Fi on the screen and type the password.
+2. On each device you want ad-free, open its Wi-Fi settings and set the **DNS server** to the address shown on the dashboard.
+   No router changes are needed. Remove any second DNS server, and turn off "Private DNS" on Android.
+3. If the address ever changes, turn on **Settings > Keep this IP address**.
+
+## Updates
+The device checks this repository hourly (the repository must be public). When there is a newer version it asks, and installs by itself
+after 60 seconds without an answer. "Not now" waits a day. Downloads are checked before use, and a version that doesn't
+stay running for 30 seconds is rolled back. Anyone who can push to this repository can update the device.
+To publish: raise `FW_VERSION`, run `tools/make.sh`, then `tools/release.sh "What changed"`, and push `update/`.
+
+Web admin: `http://<device ip>` or `http://cyd.hole`. The login is on the Settings screen.
+
+## Rescue
+If the picture is scrambled or colours are wrong, tap **BOOT**. Each tap tries the next mode and remembers it: three colour
+variants, then the next display type. "Type A, old tone" is Type A with the greys as they were before 1.2.0. Hold **BOOT** for 3 seconds to calibrate touch.
+Calibration shows at every start (it skips after 20 seconds once touch has been calibrated); turn that off under Settings.
+
+## Limits
+DNS blocking can't remove ads served from the same domain as the content (YouTube, Twitch, some in-app ads).
+Devices using their own encrypted DNS bypass it. IPv4 only, roughly 123,000 domains, statistics reset on restart.
+The web admin is plain HTTP, so keep it on your own network.
+
+## Source
+`src/` firmware, `sim/` PC simulator and tests, `tools/make.sh` build (paths in `tools/build.py`).
+Uses Arduino-ESP32 3.0.7 (LGPL), LovyanGFX 1.2.0 (FreeBSD), StevenBlack/hosts (MIT), Roboto and Font Awesome Free (OFL).
