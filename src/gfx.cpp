@@ -99,26 +99,24 @@ static uint16_t* HOT pack(uint16_t* d, const uint16_t* s, int w, int h) {   // a
   for (; h--; s += SW) { const uint32_t* q = (const uint32_t*)s; uint32_t* e = (uint32_t*)d; for (int i = w >> 1; i--;) { uint32_t v = *q++; *e++ = (v & 0x00FF00FF) << 8 | (v >> 8 & 0x00FF00FF); } d = (uint16_t*)e; }
   return d;
 }
-void gFlush(const GfxOut& o, uint16_t* draw, uint16_t* send, bool all) {
+void gFlush(const GfxOut& o, uint16_t* draw, uint16_t* send, int force) {
   static uint32_t oh[MAXOP]; gStat.px = gStat.windows = gStat.strips = 0; gStat.ops = nop; gStat.text = ntxt; const int cols = SW / TILE_W;
   for (int i = 0; i < nop; i++) { uint32_t w[sizeof(Op) / 4], h = 1; memcpy(w, &ops[i], sizeof w); if (ops[i].k == O_TEXT) { w[3] &= 0xFFFF; for (const char* s = txt + ops[i].arg; *s; s++) h = hmix(h, *s); } for (uint32_t v : w) h = hmix(h, v); oh[i] = h; }
   for (int y = 0, n = 0; y < SH; y += STRIP, n++) {
-    int h = SH - y < STRIP ? SH - y : STRIP; uint32_t v = 7; for (int i = 0; i < nop; i++) if (ops[i].y0 < y + h && ops[i].y1 > y) v = hmix(v, oh[i]);
+    int h = SH - y < STRIP ? SH - y : STRIP; bool all = force == G_ALL || (force && n % G_BANDS == force - 1); uint32_t v = 7; for (int i = 0; i < nop; i++) if (ops[i].y0 < y + h && ops[i].y1 > y) v = hmix(v, oh[i]);
     if (!all && v == opSeen[n]) continue;                     // nothing in this strip changed
     opSeen[n] = v; gStat.strips++; drawOps(draw, y, h);
     int rows = (h + TILE_H - 1) / TILE_H;       // changed tiles, row by row
-    bool ch[2][20];
+    bool ch[STRIP / TILE_H][320 / TILE_W];
     for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) { int th = h - r * TILE_H < TILE_H ? h - r * TILE_H : TILE_H; uint32_t k = tileHash(draw + r * TILE_H * SW + c * TILE_W, th), &t = tile[(y / TILE_H + r) * cols + c]; ch[r][c] = all || k != t; t = k; }
     bool waited = false; uint16_t* d = send;
     auto put = [&](int c, int e, int ty, int th) { if (!waited) { o.wait(); waited = true; } uint16_t* s = d; int w = (e - c) * TILE_W; d = pack(d, draw + ty * SW + c * TILE_W, w, th); o.push(c * TILE_W, y + ty, w, th, s); gStat.px += w * th; gStat.windows++; };
-    // Runs of changed tiles. A one-tile gap is cheaper to send than to skip; equal runs in both tile rows go out together.
+    // Runs of changed tiles. A one-tile gap is cheaper to send than to skip, and so is growing a run downwards when most of it changed.
     for (int r = 0; r < rows; r++) for (int c = 0; c < cols;) {
       if (!ch[r][c]) { c++; continue; }
       int e = c + 1; while (e < cols && (ch[r][e] || (e + 1 < cols && ch[r][e + 1]))) e++;
-      int th = h - r * TILE_H < TILE_H ? h - r * TILE_H : TILE_H; bool both = false;
-      if (!r && rows == 2) { int k = 0; for (int i = c; i < e; i++) k += ch[1][i]; both = k * 2 >= e - c; }
-      if (both) { for (int i = c; i < e; i++) ch[1][i] = false; th = h; }
-      put(c, e, r * TILE_H, th); c = e;
+      int b = r + 1; for (; b < rows; b++) { int k = 0; for (int i = c; i < e; i++) k += ch[b][i]; if (k * 3 < (e - c) * 2) break; for (int i = c; i < e; i++) ch[b][i] = false; }
+      int y1 = b * TILE_H < h ? b * TILE_H : h; put(c, e, r * TILE_H, y1 - r * TILE_H); c = e;
     }
   }
 }

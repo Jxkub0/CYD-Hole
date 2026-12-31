@@ -20,7 +20,7 @@ If it won't connect, hold BOOT while it says "Connecting". Flashing erases saved
 3. If the address ever changes, turn on **Settings > Keep this IP address**.
 
 ## Updates
-The device checks this repository hourly (the repository must be public). When there is a newer version it asks, and installs by itself
+The device checks this repository every 5 minutes and shortly after starting (the repository must be public). When there is a newer version it asks, and installs by itself
 after 60 seconds without an answer. "Not now" waits a day. Downloads are checked before use, and a version that doesn't
 stay running for 30 seconds is rolled back. Anyone who can push to this repository can update the device.
 To publish: raise `FW_VERSION`, run `tools/make.sh`, then `tools/release.sh "What changed"`, and push `update/`.

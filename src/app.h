@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "1.3.1"
 #define FW_BASE "https://raw.githubusercontent.com/Jxkub0/CYD-Hole/HEAD/update/"   // latest.txt + firmware files
 #define DEFAULT_LIST "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
 

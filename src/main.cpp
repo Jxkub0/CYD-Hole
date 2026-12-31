@@ -120,12 +120,12 @@ static void updTask(void*) {
 }
 // ---- firmware update
 extern "C" bool verifyRollbackLater() { return true; }   // a new version must run for a while first, else the bootloader goes back
-static std::string fwBase = FW_BASE; static uint32_t nextFw = 20;
+static std::string fwBase = FW_BASE; static uint32_t nextFw = 5;
 static bool fwBusy() { return fw.st == FW_CHECKING || fw.st == FW_LOADING || fw.st == FW_REBOOT; }
 static void fwCheckTask(void* man) {
   std::string m; useUpstreamDns(); const char* e = fetch(fwBase + "latest.txt", [&](const char* p, int n) -> const char* { if (m.size() + n > 1024) return "Bad update file"; m.append(p, n); return nullptr; });
   if (e) { Lock l(G); fw.msg = e; fw.st = FW_IDLE; } else fwParse(m, man);
-  nextFw = nowMs() / 1000 + 3600; m = {}; m.shrink_to_fit(); vTaskDelete(nullptr);
+  nextFw = nowMs() / 1000 + 300; m = {}; m.shrink_to_fit(); vTaskDelete(nullptr);
 }
 void platFwCheck(bool manual) {
   if (fw.st != FW_IDLE || upd.busy) return;
@@ -163,19 +163,28 @@ void platUpdateLists() {
 // ---- display
 static bool asleep = false;
 static bool repaint = true;           // the display no longer shows what we last sent
+static int band = 0;                  // part of the screen to resend anyway, see loop()
 void platDisplay() { lcdp->waitDMA(); lcdOrient(panelType, cfg.rot, cfg.colour); SW = cfg.rot < ROT_PORT ? 320 : 240; SH = 560 - SW; repaint = true; if (!asleep) lcdp->setBrightness(cfg.bright); }
 void platSpeed(bool fast) { lcdp->waitDMA(); lcdp->getPanel()->getBus()->setClock(fast ? 80000000 : 40000000); repaint = true; }
 std::string platPanelName() { static const char* n[] = {"Type A", "Type B", "Type C", "Type A, old tone"}; return n[panelType]; }
 void platNextPanel() { static const uint8_t next[] = {PANEL_A_OLDTONE, PANEL_ST7789, PANEL_A, PANEL_ILI9341}; cfg.panel = next[panelType]; cfg.colour = 0; lcdType(cfg.panel); platSpeed(cfg.fast == 2); platDisplay(); platSave(); }
 static void draw() {
   static const GfxOut out = {[](int x, int y, int w, int h, const uint16_t* p) { lcdp->setAddrWindow(x, y, w, h); lcdp->writePixelsDMA((const lgfx::swap565_t*)p, w * h); }, []() { lcdp->waitDMA(); }};
-  uiFrame(); uiDraw(); lcdp->startWrite(); gFlush(out, strip, sendBuf, repaint); lcdp->endWrite(); repaint = false;
+  uiFrame(); uiDraw(); lcdp->startWrite(); gFlush(out, strip, sendBuf, repaint ? G_ALL : band); lcdp->endWrite(); repaint = false; band = 0;
 }
 static int lastFps = 0; int platFps() { return lastFps; }
 static void countFps(bool moving) {   // frames per second while a list moves, shown in Settings
   static uint32_t t0 = 0, n = 0; uint32_t t = millis(); if (moving) { if (!n++) t0 = t; return; }
   if (n > 20 && t > t0) lastFps = (n * 1000 + (t - t0) / 2) / (t - t0); n = 0;
 }
+#if QEMU_TEST == 5
+static bool fakeOn = false; static int fakeX, fakeY;     // scripted finger, so the test runs the real loop()
+static bool readTouch(int32_t& x, int32_t& y) { x = fakeX; y = fakeY; return fakeOn; }
+static bool bootDown() { return false; }                // the emulator reports it as held
+#else
+static bool readTouch(int32_t& x, int32_t& y) { return lcdp->getTouchRaw(&x, &y) > 0; }
+static bool bootDown() { return !digitalRead(BOOT_BTN); }
+#endif
 #ifdef QEMU_TEST
 #include "../sim/qemu_test.h"
 #endif
@@ -207,7 +216,7 @@ void setup() {
 }
 void loop() {
   static uint64_t lastDraw = 0, lastTouch = 0, btn = 0, lastGood = 0; static bool was = false, swallow = false, longDone = false; static int px, py;
-  uint64_t now = nowMs(); int32_t x = 0, y = 0; bool t; { int32_t rx = 0, ry = 0; int mx, my; t = lcdp->getTouchRaw(&rx, &ry) > 0;
+  uint64_t now = nowMs(); int32_t x = 0, y = 0; bool t; { int32_t rx = 0, ry = 0; int mx, my; t = readTouch(rx, ry);
     if (uiCalibrating()) { bool d = uiCalibrating(); uiCalSample(t, rx, ry); lastTouch = now; swallow = true; was = false; if (d != uiCalibrating()) lastDraw = 0; t = t && uiCalibrating(); }
     else if (t && cfg.hasCal) { uiMapTouch(rx, ry, mx, my); x = mx; y = my; } else if (t) t = lcdp->getTouch(&x, &y); }
   if (uiCalibrating()) { static bool pt; if (pt != t) { pt = t; lastDraw = 0; } if (asleep) { asleep = false; lcdp->setBrightness(cfg.bright); } }
@@ -218,9 +227,11 @@ void loop() {
   if (!swallow && (t || was)) {   // while a touch is only held up by the debounce there is no new position to report
     bool fresh = !t || now == lastGood; if (t) { px = x; py = y; } if (fresh) uiTouch(t, px, py); dirty = true;
   }
+  if (!t) swallow = false;   // after calibration or waking up, touch counts again once the finger has been lifted
+  was = t && !swallow;
   if (uiTick(ms)) { dirty = true; lastTouch = now; }
   // BOOT button: each tap tries the next display mode (three colour variants, then the next display type), hold 3 s = calibrate touch
-  if (!digitalRead(BOOT_BTN)) { if (!btn) { btn = now; longDone = false; } else if (now - btn > 3000 && !longDone) { longDone = true; uiCalibrate(); lastDraw = 0; } }
+  if (bootDown()) { if (!btn) { btn = now; longDone = false; } else if (now - btn > 3000 && !longDone) { longDone = true; uiCalibrate(); lastDraw = 0; } }
   else if (btn) { if (!longDone && now - btn > 40) { cfg.colour = (cfg.colour + 1) & 3; if (cfg.colour) { platDisplay(); platSave(); } else platNextPanel(); lastDraw = 0; } btn = 0; }
   static int fs = 0; if (fs != fw.st) { fs = fw.st; lastDraw = 0; }
   if (fw.st >= FW_OFFER) { lastTouch = now; if (asleep) { asleep = false; lcdp->setBrightness(cfg.bright); } if (!uiCalibrating() || !cfg.hasCal) fwTick();   // a screen nobody can calibrate must still get its fix
@@ -228,7 +239,7 @@ void loop() {
   static bool good = false; if (!good && now > 30000) { good = true; esp_ota_mark_app_valid_cancel_rollback(); }
   if (wst == WS_OK && now / 1000 > nextFw && fw.st == FW_IDLE && !upd.busy) platFwCheck(false);
   if (cfg.sleepMin && !asleep && now - lastTouch > cfg.sleepMin * 60000ull) { asleep = true; lcdp->setBrightness(0); }
-  bool moving = uiScrolling(); if (!asleep && (dirty || now - lastDraw > 1000)) { if (!dirty) repaint = true; draw(); lastDraw = nowMs(); }   // the idle redraw sends everything, which also clears any glitch
+  bool moving = uiScrolling(); if (!asleep && (dirty || now - lastDraw > 1000)) { static int b = 0; if (!dirty) band = b = b % G_BANDS + 1; draw(); lastDraw = nowMs(); }   // idle redraws also resend a part of the screen in turn, which clears any glitch without a hitch
   countFps(moving && !asleep);
   static uint64_t lastTry = 0;
   if (wst != WS_OK && !cfg.ssid.empty() && !scanReq && now - downSince > 20000 && now - lastTry > 30000) { lastTry = now; int keep = wst; WiFi.reconnect(); wst = keep; }

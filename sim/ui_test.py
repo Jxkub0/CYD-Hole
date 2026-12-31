@@ -26,7 +26,7 @@ o=run(['ssid x','start','skip 1','calidle','map 5 5']); ck('keeps asking when ne
 o=run(['ssid x','hascal','start','skip 1','calidle','map 5 5']); ck('skips itself when untouched',o[-2].split()[2]=='0',o[-2])
 s='a'*64; m=lambda v,f='f.bin',z='1330000',h=s:f'manifest {v}|{f}|{z}|{h}|Notes'
 q=lambda *c:run(['calboot 0','ssid x','start',*c,'fw'])
-ck('newer offered',q(m('1.3.1'))[-3][0]=='1' and q(m('1.10.0'))[-3][0]=='1'); ck('same or older ignored',q(m('1.3.0'))[-2].startswith('0 Up to date') and q(m('1.0.9'))[-3][0]=='0')
+ck('newer offered',q(m('1.3.2'))[-3][0]=='1' and q(m('1.10.0'))[-3][0]=='1'); ck('same or older ignored',q(m('1.3.1'))[-2].startswith('0 Up to date') and q(m('1.0.9'))[-3][0]=='0')
 ck('bad manifests refused',all(q(x)[-3][0]=='0' for x in(m('1.2'),m('v1.3.0'),m('1.3.5','../x'),m('1.3.5',z='99999999'),m('1.3.5',h='zz'),'manifest <html>404')))
 ck('waits, then installs by itself',q(m('1.3.5'))[-2][0]=='2' and q(m('1.3.5'),'skip 1')[-2][0]=='3'); ck('Update now',q(m('1.3.5'),'tap 90 180')[-2][0]=='3')
 ck('Not now is not asked again the same day',q(m('1.3.5'),'tap 230 180','skip 60',m('1.3.5'))[-3][0]=='0'); ck('asked again next day',q(m('1.3.5'),'tap 230 180','skip 1500',m('1.3.5'))[-3][0]=='1'); ck('newer version still offered',q(m('1.3.5'),'tap 230 180',m('1.4.0'))[-3][0]=='1')

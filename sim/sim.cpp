@@ -26,7 +26,7 @@ void platUpdateLists() { upd.msg = build("/tmp/list.txt", time(0)) ? "Updated" :
 // Same drawing path as the device: only changes are sent to a screen that remembers the rest, then compared with a full redraw.
 static uint16_t scr[320 * 240]; static bool fresh_ = true; static long bad = 0;
 static void push(int x, int y, int w, int h, const uint16_t* p) { if (x < 0 || y < 0 || x + w > SW || y + h > SH || (x & 1)) { bad++; return; } for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { uint16_t v = *p++; scr[(y + j) * SW + x + i] = v << 8 | v >> 8; } }
-static GfxStat flush(bool all) { static uint32_t a[STRIP_PX / 2], b[STRIP_PX / 2]; static const GfxOut o = {push, []() {}}; gFlush(o, (uint16_t*)a, (uint16_t*)b, all); if (gStat.overflow) bad++; return gStat; }
+static GfxStat flush(bool all) { static uint32_t a[STRIP_PX / 2], b[STRIP_PX / 2]; static const GfxOut o = {push, []() {}}; gFlush(o, (uint16_t*)a, (uint16_t*)b, all ? G_ALL : 0); if (gStat.overflow) bad++; return gStat; }
 static GfxStat frame() { uiFrame(); uiDraw(); GfxStat s = flush(fresh_); fresh_ = false; return s; }
 static void verify() { static uint16_t k[320 * 240]; memcpy(k, scr, sizeof k); flush(true); if (memcmp(k, scr, SW * SH * 2)) { bad++; std::cerr << "partial update differs from full redraw\n"; } }
 void platDisplay() { SW = cfg.rot < ROT_PORT ? 320 : 240; SH = 560 - SW; fresh_ = true; }

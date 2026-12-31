@@ -55,14 +55,35 @@ static void qemuTest() {
 #if QEMU_TEST == 2
   uiStart(); otaTest(); for (;;) delay(1000);
 #endif
+#if QEMU_TEST == 5
+  extern void uiDebug(char*); auto dbg = [](const char* w) { char b[160]; uiDebug(b); Serial.printf("  %s: %s\n", w, b); };
+  // The real loop() with a scripted finger, from start-up calibration onwards.
+  auto go_ = [](uint32_t ms) { uint64_t e = nowMs() + ms; while (nowMs() < e) loop(); };
+  auto at = [](int x, int y) { fakeX = 300 + x * 11; fakeY = 250 + y * 14; };
+  auto tap = [&](int x, int y) { at(x, y); fakeOn = true; go_(200); dbg("held"); fakeOn = false; go_(150); dbg("lifted"); };
+  uint32_t lp = micros(); loop(); loop(); loop(); Serial.printf("loop takes %u us here\n", (unsigned)(micros() - lp) / 3);
+  nextFw = 1u << 30; cfg.fast = 0; cfg.calBoot = true; uiStart(); go_(300);
+  for (auto& p : {std::pair<int, int>{24, 24}, {296, 24}, {296, 216}, {24, 216}}) tap(p.first, p.second);
+  CK("calibration finishes", cfg.hasCal && !uiCalibrating()); go_(300);
+  { int mx = 0, my = 0; at(90, 180); uiMapTouch(fakeX, fakeY, mx, my); Serial.printf("finger 90,180 maps to %d,%d; rot %d SW %d fw %d wst %d fast %d\n", mx, my, cfg.rot, SW, fw.st, wst, cfg.fast); }
+  tap(90, 180); CK("first tap after calibration works (keep 60 fps mode)", cfg.fast == 2);
+  tap(20, 168); tap(90, 160); CK("menu and button work", blockingLeft() > 0); tap(180, 180); CK("blocking back on", !blockingLeft());
+  tap(20, 216); at(180, 200); fakeOn = true; go_(60); for (int i = 1; i <= 12; i++) { at(180, 200 - i * 8); if (i == 6) { fakeOn = false; go_(20); fakeOn = true; } go_(17); } fakeOn = false; go_(60);
+  CK("flick keeps gliding", uiScrolling()); go_(4000); CK("and stops", !uiScrolling()); Serial.printf("scroll rate in the emulator: %d fps\n", platFps());
+  tap(20, 168); tap(90, 160); CK("taps work after scrolling", blockingLeft() > 0); tap(180, 180);
+  uiCalibrate(); go_(21500); CK("untouched calibration skips itself", !uiCalibrating()); tap(20, 168); tap(90, 160); CK("taps work after that too", blockingLeft() > 0); tap(180, 180);
+  std::string mf = "9.9.9\nfw.bin\n1300000\n" + std::string(64, 'a') + "\nTest\n"; fwBase = "http://127.0.0.1:9/";
+  fwParse(mf, true); go_(300); tap(230, 180); CK("Not now", fw.st == FW_IDLE); fwParse(mf, true); go_(300); at(90, 180); fakeOn = true; go_(200); fakeOn = false; go_(60); CK("Update now", fw.st == FW_LOADING || !fw.msg.empty()); 
+  Serial.printf("fw msg %s\n", fw.msg.c_str()); Serial.println("TEST DONE"); for (;;) delay(1000);
+#endif
 #if QEMU_TEST == 4
   // Counts instructions (emulator runs with 1 instruction = 1 clock tick of icount) for drawing without the time on the wire.
   for (int i = 0; i < 80; i++) { char d[40]; sprintf(d, "some%d.example%d.com", i, i * 7); statAdd(d, 1, 0x0A01A8C0, i % 3 ? ST_FWD : ST_LIST); }
   static uint32_t px; static const GfxOut nul = {[](int, int, int w, int h, const uint16_t*) { px += w * h; }, []() {}};
   cfg.calBoot = false; cfg.hasCal = true; uiStart(); int nv_[][2] = {{20, 72}, {20, 120}, {20, 216}};
   for (int r : {0, 2}) for (int p = 0; p < 3; p++) {
-    cfg.rot = r; platDisplay(); auto fr = [&](bool all) { uiFrame(); uiDraw(); gFlush(nul, strip, sendBuf, all); }; fr(true); int x = r ? 48 * (p == 2 ? 4 : p + 1) + 20 : 20, y = r ? 300 : nv_[p][1]; uiTouch(true, x, y); fr(false); uiTouch(false, x, y); fr(true);
-    uint32_t a = 0, b = 0, c = 0; uiTouch(true, 120, 200); const int N = 30; for (int i = 1; i <= N; i++) { uiTouch(true, 120, 200 - i * 4); uint32_t t0 = micros(); uiFrame(); uint32_t t1 = micros(); uiDraw(); uint32_t t2 = micros(); gFlush(nul, strip, sendBuf, false); uint32_t t3 = micros(); a += t1 - t0; b += t2 - t1; c += t3 - t2; } uiTouch(false, 120, 80); while (uiTick(50)) {}
+    cfg.rot = r; platDisplay(); auto fr = [&](bool all) { uiFrame(); uiDraw(); gFlush(nul, strip, sendBuf, all ? G_ALL : 0); }; fr(true); int x = r ? 48 * (p == 2 ? 4 : p + 1) + 20 : 20, y = r ? 300 : nv_[p][1]; uiTouch(true, x, y); fr(false); uiTouch(false, x, y); fr(true);
+    uint32_t a = 0, b = 0, c = 0; uiTouch(true, 120, 200); const int N = 30; for (int i = 1; i <= N; i++) { uiTouch(true, 120, 200 - i * 4); uint32_t t0 = micros(); uiFrame(); uint32_t t1 = micros(); uiDraw(); uint32_t t2 = micros(); gFlush(nul, strip, sendBuf, 0); uint32_t t3 = micros(); a += t1 - t0; b += t2 - t1; c += t3 - t2; } uiTouch(false, 120, 80); while (uiTick(50)) {}
     Serial.printf("COST rot %d page %d: snapshot %u record %u render %u us, %u px\n", r, p, (unsigned)a / N, (unsigned)b / N, (unsigned)c / N, (unsigned)gStat.px);
   }
   { int32_t rx, ry; uint32_t t0 = micros(); for (int i = 0; i < 20; i++) lcdp->getTouchRaw(&rx, &ry); Serial.printf("COST touch read %u us\n", (unsigned)(micros() - t0) / 20); }

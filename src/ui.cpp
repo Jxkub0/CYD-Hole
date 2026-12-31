@@ -384,3 +384,7 @@ bool uiTick(float ms) {   // coasting after a flick; true = something is moving
   return true;
 }
 bool uiScrolling() { return vel != 0 || (down_ && moved && maxScroll); }
+
+#if QEMU_TEST == 5
+void uiDebug(char* o) { sprintf(o, "page %d hits %d down %d moved %d act %d vel %.2f try %d scroll %d/%d", page, (int)hits.size(), down_, moved, pAct, vel, tryEnd != 0, scroll_, maxScroll); }
+#endif
