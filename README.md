@@ -32,6 +32,13 @@ If the picture is scrambled or colours are wrong, tap **BOOT**. Each tap tries t
 variants, then the next display type. "Type A, old tone" is Type A with the greys as they were before 1.2.0. Hold **BOOT** for 3 seconds to calibrate touch.
 Calibration shows at every start (it skips after 20 seconds once touch has been calibrated); turn that off under Settings.
 
+## Screen
+**Settings > Rotate screen** turns the picture a quarter turn per tap (landscape and portrait, both ways up). Touch follows, no new
+calibration needed. **60 fps mode** doubles the speed of the display connection. It is offered once and switches itself back unless
+you confirm the picture is clean. "Last scroll" at the bottom of Settings shows the measured frame rate.
+
+![Portrait](previews/sheet-5.png)
+
 ## Limits
 DNS blocking can't remove ads served from the same domain as the content (YouTube, Twitch, some in-app ads).
 Devices using their own encrypted DNS bypass it. IPv4 only, roughly 123,000 domains, statistics reset on restart.

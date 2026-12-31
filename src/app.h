@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.3.0"
 #define FW_BASE "https://raw.githubusercontent.com/Jxkub0/CYD-Hole/HEAD/update/"   // latest.txt + firmware files
 #define DEFAULT_LIST "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
 
@@ -18,11 +18,14 @@ struct Config {
   uint8_t bright = 200, sleepMin = 0, panel = 0;
   int16_t tzMin = 0;
   uint8_t colour = 0;                 // bit 0 inverted, bit 1 red/blue swapped
-  bool flip = false, hasCal = false, calBoot = true, keepIp = false;
-  float cal[6] = {0};                 // raw touch -> screen (unrotated)
+  uint8_t rot = 0;                    // ROT_*
+  uint8_t fast = 0;                   // display link: 0 = not asked yet, 1 = 40 MHz, 2 = 80 MHz (needed for a steady 60 fps)
+  bool hasCal = false, calBoot = true, keepIp = false;
+  float cal[6] = {0};                 // raw touch -> screen as in ROT_LAND
   uint32_t ip = 0, gw = 0, mask = 0;  // used when keepIp
   std::string fwTried;                // last version an update was started for
 };
+enum { ROT_LAND, ROT_LAND2, ROT_PORT, ROT_PORT2 };   // stored; 2 = upside down
 extern Config cfg;
 extern std::recursive_mutex G;        // guards cfg lists and stats
 typedef std::lock_guard<std::recursive_mutex> Lock;
@@ -94,8 +97,10 @@ void dnsFlushCache();
 
 // ---- UI
 void uiFrame();                       // snapshot data for the next frame
-void uiDraw();                        // draw into current strip
+void uiDraw();                        // record the picture (gfx.h), then gFlush() shows it
 void uiTouch(bool down, int x, int y);
+bool uiTick(float ms);                // advance scrolling momentum, true = moving
+bool uiScrolling();
 void uiStart();
 void uiCalibrate();                   // start touch calibration
 bool uiCalibrating();
@@ -119,11 +124,13 @@ void platConnect();                   // uses cfg.ssid / cfg.pass
 enum { WS_IDLE, WS_CONNECTING, WS_OK, WS_BADPASS, WS_NOTFOUND };
 int platWifiState();
 void platUpdateLists();
-void platDisplay();                   // apply brightness / flip / invert
+void platDisplay();                   // apply brightness / orientation / colours, sets SW and SH
 void platFwCheck(bool manual);
 void platFwInstall();
 void platKeepIp(bool on);
 void platRestart();
+void platSpeed(bool fast);            // display link speed
+int platFps();                        // during the last scroll, 0 = none yet
 std::string platPanelName();
 void platNextPanel();                 // switch to the other display chip
 extern int DNS_PORT, WEB_PORT;

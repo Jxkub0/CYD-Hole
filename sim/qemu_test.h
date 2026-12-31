@@ -48,12 +48,25 @@ static void qemuTest() {
   int stage = nv.getInt("t", 0); const char* run = esp_ota_get_running_partition()->label; Serial.printf("stage %d running %s\n", stage, run);
   if (stage == 1) { CK("booted the new version", !strcmp(run, "app1")); CK("settings survived", cfg.fwTried == "9.9.9" && cfg.webpw == "k7m2p9xq"); nv.putInt("t", 2); delay(200); ESP.restart(); }   // restart before it is confirmed = simulated bad update
   if (stage == 2) { CK("unconfirmed version rolled back", !strcmp(run, "app0")); CK("failed version not auto-installed again", !fwParse("9.9.9\nfw.bin\n1300000\n" + std::string(64, 'a') + "\n", false) && fwParse("9.9.9\nfw.bin\n1300000\n" + std::string(64, 'a') + "\n", true)); Serial.println("TEST DONE"); for (;;) delay(1000); }
-  Network.begin(); cfg.webpw = "k7m2p9xq"; cfg.ssid = "x"; cfg.upstream = UP_CUSTOM; cfg.custom = inet_addr("127.0.0.1"); UPSTREAM_PORT = 5300; wst = WS_OK;
+  Network.begin(); cfg.webpw = "k7m2p9xq"; cfg.ssid = "x"; cfg.upstream = UP_CUSTOM; cfg.custom = inet_addr("127.0.0.1"); UPSTREAM_PORT = 5300; wst = WS_OK; cfg.fast = 1;
   xTaskCreate(fakeUp, "fake", 4096, nullptr, 7, nullptr);
   xTaskCreatePinnedToCore([](void*) { dnsLoop(); }, "dns", 6000, nullptr, 6, nullptr, 1); xTaskCreatePinnedToCore([](void*) { dnsTcpLoop(); }, "dnstcp", 4096, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore([](void*) { webLoop(); }, "web", 6500, nullptr, 2, nullptr, 0);
   esp_ota_mark_app_valid_cancel_rollback(); delay(500); int s = CK_sock = socket(AF_INET, SOCK_DGRAM, 0); timeval tv = {3, 0}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 #if QEMU_TEST == 2
   uiStart(); otaTest(); for (;;) delay(1000);
+#endif
+#if QEMU_TEST == 4
+  // Counts instructions (emulator runs with 1 instruction = 1 clock tick of icount) for drawing without the time on the wire.
+  for (int i = 0; i < 80; i++) { char d[40]; sprintf(d, "some%d.example%d.com", i, i * 7); statAdd(d, 1, 0x0A01A8C0, i % 3 ? ST_FWD : ST_LIST); }
+  static uint32_t px; static const GfxOut nul = {[](int, int, int w, int h, const uint16_t*) { px += w * h; }, []() {}};
+  cfg.calBoot = false; cfg.hasCal = true; uiStart(); int nv_[][2] = {{20, 72}, {20, 120}, {20, 216}};
+  for (int r : {0, 2}) for (int p = 0; p < 3; p++) {
+    cfg.rot = r; platDisplay(); auto fr = [&](bool all) { uiFrame(); uiDraw(); gFlush(nul, strip, sendBuf, all); }; fr(true); int x = r ? 48 * (p == 2 ? 4 : p + 1) + 20 : 20, y = r ? 300 : nv_[p][1]; uiTouch(true, x, y); fr(false); uiTouch(false, x, y); fr(true);
+    uint32_t a = 0, b = 0, c = 0; uiTouch(true, 120, 200); const int N = 30; for (int i = 1; i <= N; i++) { uiTouch(true, 120, 200 - i * 4); uint32_t t0 = micros(); uiFrame(); uint32_t t1 = micros(); uiDraw(); uint32_t t2 = micros(); gFlush(nul, strip, sendBuf, false); uint32_t t3 = micros(); a += t1 - t0; b += t2 - t1; c += t3 - t2; } uiTouch(false, 120, 80); while (uiTick(50)) {}
+    Serial.printf("COST rot %d page %d: snapshot %u record %u render %u us, %u px\n", r, p, (unsigned)a / N, (unsigned)b / N, (unsigned)c / N, (unsigned)gStat.px);
+  }
+  { int32_t rx, ry; uint32_t t0 = micros(); for (int i = 0; i < 20; i++) lcdp->getTouchRaw(&rx, &ry); Serial.printf("COST touch read %u us\n", (unsigned)(micros() - t0) / 20); }
+  Serial.println("TEST DONE"); for (;;) delay(1000);
 #endif
   CK("forward", ask(s, "example.com") == 6); CK("cached", ask(s, "example.com") == 6 && statTotals().cached == 1); CK("block", ask(s, "www.google-analytics.com") == 0);
   bool ok = true; for (int i = 0; i < 300; i++) { char d[40]; sprintf(d, "h%d.example.org", i); ok &= ask(s, i % 3 ? d : "app-measurement.com") == (i % 3 ? 6 : 0); } CK("300 mixed queries", ok);
@@ -88,10 +101,11 @@ struct OldLcd : lgfx::LGFX_Device { lgfx::Panel_ILI9341 old; void go(lgfx::IBus*
 static void displayTest() {     // same panel class, options and calls as lcdFirstStart(), with the bus replaced
   auto b = new LogBus; cfg.ssid = "x"; platScanTest(); auto shot = [&](const char* n) { Serial.printf("~N%s\n", n); }; auto o = new OldLcd; lcdp = o; basePanel = &o->old;
   auto fresh = [&]() { o->go(b); panelType = PANEL_A; cfg.colour = 0; lcdTone(); };
-  shot("1.1.0"); o->go(b); lcdp->setRotation(1); lcdp->invertDisplay(false); draw();
-  shot("now"); fresh(); platDisplay(); draw();
-  shot("now-rotated"); fresh(); cfg.flip = true; platDisplay(); draw(); cfg.flip = false;
-  shot("now-colour-variant-2"); fresh(); cfg.colour = 2; platDisplay(); draw();
+  shot("1.1.0"); o->go(b); lcdp->setRotation(1); lcdp->invertDisplay(false); repaint = true; draw();
+  static const char* rn[] = {"landscape", "landscape-flipped", "portrait", "portrait-flipped"};
+  for (int r = 0; r < 4; r++) { shot(rn[r]); fresh(); cfg.rot = r; platDisplay(); draw(); }
+  shot("C-portrait"); fresh(); cfg.rot = 2; platDisplay(); platNextPanel(); platNextPanel(); platNextPanel(); draw();
+  shot("rotate-live-and-back"); fresh(); for (int r : {2, 3, 1, 0}) { cfg.rot = r; platDisplay(); draw(); }
   shot("boot-type-C"); fresh(); platDisplay(); platNextPanel(); platNextPanel(); platNextPanel(); draw();
   shot("boot-back-to-A"); fresh(); platDisplay(); platNextPanel(); platNextPanel(); platNextPanel(); platNextPanel(); draw();
   shot("end"); Serial.println("TEST DONE"); for (;;) delay(1000);

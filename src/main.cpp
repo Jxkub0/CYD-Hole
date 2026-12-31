@@ -15,7 +15,7 @@
 #include "app.h"
 #include "gfx.h"
 int DNS_PORT = 53, WEB_PORT = 80;
-static Preferences nv; static const int STRIP = 30, BOOT_BTN = 0; static uint16_t* strip;
+static Preferences nv; static const int BOOT_BTN = 0; static uint16_t *strip, *sendBuf;
 static const esp_partition_t* part[2]; static const uint8_t* pmap[2];
 
 uint64_t nowMs() { return esp_timer_get_time() / 1000; }
@@ -33,10 +33,10 @@ static std::string joinL(const std::vector<std::string>& v) { std::string o; for
 static std::vector<std::string> splitL(const String& s) { std::vector<std::string> v; std::string c; for (size_t i = 0; i < s.length(); i++) if (s[i] == '\n') { if (!c.empty()) v.push_back(c); c.clear(); } else c += s[i]; return v; }
 static void putS(const char* k, const std::string& v) { if (nv.getString(k, "") != v.c_str()) nv.putString(k, v.c_str()); }   // skip unchanged keys, saves flash
 // Fixed size with spare room, so newer and older firmware can read each other's settings. Only use up "spare".
-struct Blob { uint32_t cu, ip, gw, mask; float cal[6]; int16_t tz; uint8_t up, br, sl, inv, fl, hc, cb, ki, pn; uint8_t spare[69]; };
+struct Blob { uint32_t cu, ip, gw, mask; float cal[6]; int16_t tz; uint8_t up, br, sl, inv, fl, hc, cb, ki, pn, fa; uint8_t spare[68]; };
 void platSave() {
   Lock l(G); putS("ssid", cfg.ssid); putS("pass", cfg.pass); putS("webpw", cfg.webpw); putS("allow", joinL(cfg.allow)); putS("deny", joinL(cfg.deny)); putS("lists", joinL(cfg.lists));
-  Blob b = {}; b.cu = cfg.custom; b.tz = cfg.tzMin; b.up = cfg.upstream; b.br = cfg.bright; b.sl = cfg.sleepMin; b.inv = cfg.colour; b.fl = cfg.flip; b.hc = cfg.hasCal; b.cb = cfg.calBoot; b.ki = cfg.keepIp; b.pn = cfg.panel;
+  Blob b = {}; b.cu = cfg.custom; b.tz = cfg.tzMin; b.up = cfg.upstream; b.br = cfg.bright; b.sl = cfg.sleepMin; b.inv = cfg.colour; b.fl = cfg.rot; b.hc = cfg.hasCal; b.cb = cfg.calBoot; b.ki = cfg.keepIp; b.pn = cfg.panel; b.fa = cfg.fast;
   b.ip = cfg.ip; b.gw = cfg.gw; b.mask = cfg.mask; memcpy(b.cal, cfg.cal, sizeof b.cal); nv.putBytes("cfg2", &b, sizeof b); putS("fwtried", cfg.fwTried);
 }
 static void load() {
@@ -44,7 +44,7 @@ static void load() {
   cfg.ssid = g("ssid"); cfg.pass = g("pass"); cfg.webpw = g("webpw"); cfg.allow = splitL(nv.getString("allow", "")); cfg.deny = splitL(nv.getString("deny", "")); cfg.lists = splitL(nv.getString("lists", ""));
   cfg.fwTried = g("fwtried"); Blob b;
   if (nv.getBytes("cfg2", &b, sizeof b) == sizeof b) {
-    cfg.custom = b.cu; cfg.tzMin = b.tz; cfg.upstream = b.up < UP_N ? b.up : 0; cfg.bright = b.br < 20 ? 20 : b.br; cfg.sleepMin = b.sl; cfg.colour = b.inv & 3; cfg.flip = b.fl; cfg.hasCal = b.hc; cfg.calBoot = b.cb; cfg.keepIp = b.ki; cfg.panel = b.pn < PANEL_N ? b.pn : 0;
+    cfg.custom = b.cu; cfg.tzMin = b.tz; cfg.upstream = b.up < UP_N ? b.up : 0; cfg.bright = b.br < 20 ? 20 : b.br; cfg.sleepMin = b.sl; cfg.colour = b.inv & 3; cfg.rot = b.fl & 3; cfg.hasCal = b.hc; cfg.calBoot = b.cb; cfg.keepIp = b.ki; cfg.fast = b.fa < 3 ? b.fa : 0; cfg.panel = b.pn < PANEL_N ? b.pn : 0;
     cfg.ip = b.ip; cfg.gw = b.gw; cfg.mask = b.mask; memcpy(cfg.cal, b.cal, sizeof b.cal);
   }
   if (cfg.lists.empty()) cfg.lists = {DEFAULT_LIST};
@@ -162,13 +162,19 @@ void platUpdateLists() {
 
 // ---- display
 static bool asleep = false;
-void platDisplay() { lcdOrient(panelType, cfg.flip, cfg.colour); if (!asleep) lcdp->setBrightness(cfg.bright); }
+static bool repaint = true;           // the display no longer shows what we last sent
+void platDisplay() { lcdp->waitDMA(); lcdOrient(panelType, cfg.rot, cfg.colour); SW = cfg.rot < ROT_PORT ? 320 : 240; SH = 560 - SW; repaint = true; if (!asleep) lcdp->setBrightness(cfg.bright); }
+void platSpeed(bool fast) { lcdp->waitDMA(); lcdp->getPanel()->getBus()->setClock(fast ? 80000000 : 40000000); repaint = true; }
 std::string platPanelName() { static const char* n[] = {"Type A", "Type B", "Type C", "Type A, old tone"}; return n[panelType]; }
-void platNextPanel() { static const uint8_t next[] = {PANEL_A_OLDTONE, PANEL_ST7789, PANEL_A, PANEL_ILI9341}; cfg.panel = next[panelType]; cfg.colour = 0; lcdType(cfg.panel); platDisplay(); platSave(); }
+void platNextPanel() { static const uint8_t next[] = {PANEL_A_OLDTONE, PANEL_ST7789, PANEL_A, PANEL_ILI9341}; cfg.panel = next[panelType]; cfg.colour = 0; lcdType(cfg.panel); platSpeed(cfg.fast == 2); platDisplay(); platSave(); }
 static void draw() {
-  uiFrame(); lcdp->startWrite();
-  for (int y = 0; y < SH; y += STRIP) { gx.buf = strip; gx.oy = y; gx.h = STRIP; uiDraw(); lcdp->pushImage(0, y, SW, STRIP, (lgfx::rgb565_t*)strip); }
-  lcdp->endWrite();
+  static const GfxOut out = {[](int x, int y, int w, int h, const uint16_t* p) { lcdp->setAddrWindow(x, y, w, h); lcdp->writePixelsDMA((const lgfx::swap565_t*)p, w * h); }, []() { lcdp->waitDMA(); }};
+  uiFrame(); uiDraw(); lcdp->startWrite(); gFlush(out, strip, sendBuf, repaint); lcdp->endWrite(); repaint = false;
+}
+static int lastFps = 0; int platFps() { return lastFps; }
+static void countFps(bool moving) {   // frames per second while a list moves, shown in Settings
+  static uint32_t t0 = 0, n = 0; uint32_t t = millis(); if (moving) { if (!n++) t0 = t; return; }
+  if (n > 20 && t > t0) lastFps = (n * 1000 + (t - t0) / 2) / (t - t0); n = 0;
 }
 #ifdef QEMU_TEST
 #include "../sim/qemu_test.h"
@@ -178,12 +184,12 @@ void setup() {
   for (int p : {4, 16, 17}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }   // RGB LED off (active low)
   pinMode(BOOT_BTN, INPUT_PULLUP); load();
   if (cfg.webpw.empty()) { static const char* a = "abcdefghjkmnpqrstuvwxyz23456789"; for (int i = 0; i < 8; i++) cfg.webpw += a[rnd() % 31]; platSave(); }
-  strip = (uint16_t*)heap_caps_malloc(SW * STRIP * 2, MALLOC_CAP_DMA);
+  strip = (uint16_t*)heap_caps_malloc(STRIP_PX * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); sendBuf = (uint16_t*)heap_caps_malloc(STRIP_PX * 2, MALLOC_CAP_DMA);
 #if QEMU_TEST == 3
   displayTest();
 #endif
   lcdFirstStart(); lcdType(cfg.panel, true);
-  platDisplay();
+  platSpeed(cfg.fast == 2); platDisplay();
   for (int s = 0; s < 2; s++) {
     esp_partition_mmap_handle_t h; part[s] = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x99, s ? "listb" : "lista");
     if (!part[s] || esp_partition_mmap(part[s], 0, SLOT_SIZE, ESP_PARTITION_MMAP_DATA, (const void**)&pmap[s], &h) != ESP_OK) { Serial.println("blocklist partition missing: flash the full image at 0x0"); for (;;) delay(1000); }
@@ -201,16 +207,18 @@ void setup() {
 }
 void loop() {
   static uint64_t lastDraw = 0, lastTouch = 0, btn = 0, lastGood = 0; static bool was = false, swallow = false, longDone = false; static int px, py;
-  uint64_t now = nowMs(); int32_t x, y; bool t; { int32_t rx = 0, ry = 0; int mx, my; t = lcdp->getTouchRaw(&rx, &ry) > 0;
+  uint64_t now = nowMs(); int32_t x = 0, y = 0; bool t; { int32_t rx = 0, ry = 0; int mx, my; t = lcdp->getTouchRaw(&rx, &ry) > 0;
     if (uiCalibrating()) { bool d = uiCalibrating(); uiCalSample(t, rx, ry); lastTouch = now; swallow = true; was = false; if (d != uiCalibrating()) lastDraw = 0; t = t && uiCalibrating(); }
     else if (t && cfg.hasCal) { uiMapTouch(rx, ry, mx, my); x = mx; y = my; } else if (t) t = lcdp->getTouch(&x, &y); }
   if (uiCalibrating()) { static bool pt; if (pt != t) { pt = t; lastDraw = 0; } if (asleep) { asleep = false; lcdp->setBrightness(cfg.bright); } }
   if (t) { x = constrain(x, 0, SW - 1); y = constrain(y, 0, SH - 1); lastGood = now; lastTouch = now; } else if (was && now - lastGood < 40) { t = true; x = px; y = py; }  // debounce
   if (t && asleep) { asleep = false; swallow = true; lcdp->setBrightness(cfg.bright); }
+  static uint32_t frameAt = 0; uint32_t us = micros(); float ms = std::min((us - frameAt) / 1000.f, 50.f); frameAt = us;
   bool dirty = false;
-  if (!swallow && (t || was)) { if (t) { px = x; py = y; } uiTouch(t, px, py); dirty = t != was || now - lastDraw > 60; }
-  if (!t) swallow = false;
-  was = t && !swallow;
+  if (!swallow && (t || was)) {   // while a touch is only held up by the debounce there is no new position to report
+    bool fresh = !t || now == lastGood; if (t) { px = x; py = y; } if (fresh) uiTouch(t, px, py); dirty = true;
+  }
+  if (uiTick(ms)) { dirty = true; lastTouch = now; }
   // BOOT button: each tap tries the next display mode (three colour variants, then the next display type), hold 3 s = calibrate touch
   if (!digitalRead(BOOT_BTN)) { if (!btn) { btn = now; longDone = false; } else if (now - btn > 3000 && !longDone) { longDone = true; uiCalibrate(); lastDraw = 0; } }
   else if (btn) { if (!longDone && now - btn > 40) { cfg.colour = (cfg.colour + 1) & 3; if (cfg.colour) { platDisplay(); platSave(); } else platNextPanel(); lastDraw = 0; } btn = 0; }
@@ -220,9 +228,12 @@ void loop() {
   static bool good = false; if (!good && now > 30000) { good = true; esp_ota_mark_app_valid_cancel_rollback(); }
   if (wst == WS_OK && now / 1000 > nextFw && fw.st == FW_IDLE && !upd.busy) platFwCheck(false);
   if (cfg.sleepMin && !asleep && now - lastTouch > cfg.sleepMin * 60000ull) { asleep = true; lcdp->setBrightness(0); }
-  if (!asleep && (dirty || now - lastDraw > 1000)) { draw(); lastDraw = nowMs(); }
+  bool moving = uiScrolling(); if (!asleep && (dirty || now - lastDraw > 1000)) { if (!dirty) repaint = true; draw(); lastDraw = nowMs(); }   // the idle redraw sends everything, which also clears any glitch
+  countFps(moving && !asleep);
   static uint64_t lastTry = 0;
   if (wst != WS_OK && !cfg.ssid.empty() && !scanReq && now - downSince > 20000 && now - lastTry > 30000) { lastTry = now; int keep = wst; WiFi.reconnect(); wst = keep; }
   if (wst == WS_OK && epochNow() && !upd.busy && fw.st == FW_IDLE && now / 1000 > nextUpd && now > 300000 && epochNow() - blBuilt() > 7 * 86400u) platUpdateLists();   // weekly
-  delay(15);
+  static uint32_t next = 0; uint32_t n = micros(); next += 16667; if ((int32_t)(next - n) < 0 || next - n > 16667) next = n;   // 60 frames per second
+  if (next - n > 1500) delay((next - n) / 1000); else delay(1);                    // always let other tasks run
+  while ((int32_t)(next - micros()) > 0 && next - micros() < 1500) {}
 }

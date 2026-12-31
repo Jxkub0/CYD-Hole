@@ -1,5 +1,5 @@
-1.2.0
-cyd-hole-1.2.0.bin
-1334080
-5ca2e872e186fc99319c86ad36c7634712029332c512e64cd5c0b1bb039867b7
-Sharper text, new colours without grey, corrected display tone
+1.3.0
+cyd-hole-1.3.0.bin
+1342512
+d335a1b73dfca929c32cd183477587d8299b0fe86b3cfe139b15530370ac580e
+Buttons in pop-ups work again, smooth 60 fps scrolling, rotate to portrait

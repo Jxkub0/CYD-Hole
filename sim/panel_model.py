@@ -55,3 +55,14 @@ for l in open(sys.argv[1],errors='replace'):
 S=Image.new('RGB',(len(out)*260+20,360),(245,197,24))
 for i,(n,im,e) in enumerate(out): S.paste(im,(20+i*260,20)); im.save(f'build/model-{n}.png'); print(n,'MV,MX,MY =',e)
 S.save('build/model.png')
+
+d={n:im for n,im,e in out}; L=d['landscape']   # base (bx,by) -> physical pixel, from the landscape wiring known to be right on the real board
+def ink(im,x,y): return sum(im.getpixel((x,y)))>400
+from PIL import ImageChops
+ph=lambda bx,by:(239-by,bx)
+o={'landscape':lambda x,y:(x,y),'landscape-flipped':lambda x,y:(319-x,239-y),'portrait':lambda x,y:(319-y,x),'portrait-flipped':lambda x,y:(y,239-x),'boot-type-C':lambda x,y:(x,y),'C-portrait':lambda x,y:(319-y,x)}
+bad=0
+for n,f in o.items():
+    w=320 if 'portrait' not in n else 240; h=560-w; im=d[n]; up=Image.new('RGB',(w,h)); up.putdata([im.getpixel(ph(*f(x,y))) for y in range(h) for x in range(w)]); up.save(f'build/up-{n}.png')
+    ref=Image.open(f'build/ref-{w}.ppm'); ok=max(max(c) for c in ImageChops.difference(up,ref).getextrema())<9; bad+=not ok; print('PASS' if ok else 'FAIL','model shows',n,'upright and where touch expects it')
+sys.exit(bad>0)

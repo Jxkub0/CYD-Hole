@@ -30,14 +30,12 @@ static void lcdTone() {
     0xE1, 14, 0xD0,0x00,0x02,0x07,0x0A,0x28,0x31,0x54,0x47,0x0E,0x1C,0x17,0x1B,0x1E, 0};
   lcdp->startWrite(); for (const uint8_t* p = t; *p;) { lcdp->writeCommand(*p++); for (int n = *p++; n--;) lcdp->writeData(*p++); } lcdp->endWrite();
 }
-// Landscape orientation, colours, brightness. Everything after the start sequence goes through here.
-static void lcdOrient(int type, bool flip, int colour) {
-  lcdp->setRotation(flip ? 3 : 1); lcdp->invertDisplay(colour & COL_INVERT);
-  if ((type == PANEL_A || type == PANEL_A_OLDTONE) && !chipIsSt) {        // rotation 1 sends B8, 3 sends 78 here
-    lcdp->startWrite(); lcdp->writeCommand(0x36); lcdp->writeData((flip ? 0x44 : 0x90) | (colour & COL_SWAP ? 0x08 : 0)); lcdp->endWrite();
-  } else if (colour & COL_SWAP) {
-    lcdp->startWrite(); lcdp->writeCommand(0x36); lcdp->writeData((flip == (type != PANEL_ILI9341) ? 0xB0 : 0x64)); lcdp->endWrite();
-  }
+// Orientation and colours. Everything after the start sequence goes through here.
+static void lcdOrient(int type, int rot, int colour) {
+  static const uint8_t lg[] = {1, 3, 2, 0}; int g = lg[rot]; lcdp->setRotation(g); lcdp->invertDisplay(colour & COL_INVERT); int mad = -1;
+  if ((type == PANEL_A || type == PANEL_A_OLDTONE) && !chipIsSt) { static const uint8_t m[] = {0x90, 0x44, 0x20, 0xF4}; mad = m[rot] | (colour & COL_SWAP ? 0x08 : 0); }   // see top of file
+  else if (colour & COL_SWAP) { static const uint8_t m[] = {0x00, 0x64, 0xD4, 0xB0}; mad = m[(g + (type == PANEL_ILI9341 ? 2 : 0)) & 3]; }
+  if (mad >= 0) { lcdp->startWrite(); lcdp->writeCommand(0x36); lcdp->writeData(mad); lcdp->endWrite(); }
 }
 static void lcdFirstStart() {
   lcdp = new LGFX(); bool ok = lcdp->init() && lcdp->width() > 0; if (!ok) { delete lcdp; lcdp = new FallbackLcd(); lcdp->init(); }
