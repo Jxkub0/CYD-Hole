@@ -39,11 +39,23 @@ you confirm the picture is clean. "Last scroll" at the bottom of Settings shows 
 
 ![Portrait](previews/sheet-5.png)
 
+**Settings > Theme and font** has eight colour themes and five fonts. A tap applies and saves the choice.
+
+![Themes](previews/sheet-6.png)
+![Theme and font](previews/sheet-7.png)
+
+## Statistics
+Statistics and the query log survive restarts, updates and power cuts. They are saved one minute after starting, then every 5 minutes
+when there is something new, and before a restart from the menu or an update, so pulling the plug loses a few minutes at most.
+"Last 24 hours" stays a moving window; the top lists keep counting until **Settings > Reset statistics**, which also wipes the saved copies.
+This means recently visited domains are stored on the device, unencrypted.
+
 ## Limits
 DNS blocking can't remove ads served from the same domain as the content (YouTube, Twitch, some in-app ads).
-Devices using their own encrypted DNS bypass it. IPv4 only, roughly 123,000 domains, statistics reset on restart.
+Devices using their own encrypted DNS bypass it. IPv4 only, roughly 110,000 domains.
 The web admin is plain HTTP, so keep it on your own network.
 
 ## Source
 `src/` firmware, `sim/` PC simulator and tests, `tools/make.sh` build (paths in `tools/build.py`).
-Uses Arduino-ESP32 3.0.7 (LGPL), LovyanGFX 1.2.0 (FreeBSD), StevenBlack/hosts (MIT), Roboto and Font Awesome Free (OFL).
+Uses Arduino-ESP32 3.0.7 (LGPL), LovyanGFX 1.2.0 (FreeBSD), StevenBlack/hosts (MIT), Font Awesome Free, Roboto, Roboto Condensed, Nunito, Bitter and VT323 (OFL).
+`tools/mkfont.py` bakes the fonts.

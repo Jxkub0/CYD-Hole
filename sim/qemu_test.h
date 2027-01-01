@@ -35,7 +35,7 @@ static void otaTest() {
   imgLen = imageLen(); mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0); static uint8_t b[4096], d[32]; char h[65];
   for (uint32_t o = 0, n; o < imgLen; o += n) { n = std::min<uint32_t>(4096, imgLen - o); esp_partition_read(esp_ota_get_running_partition(), o, b, n); mbedtls_sha256_update(&c, b, n); }
   mbedtls_sha256_finish(&c, d); for (int i = 0; i < 32; i++) sprintf(h + 2 * i, "%02x", d[i]); imgSha = h;
-  fwBase = "http://127.0.0.1:8000/"; xTaskCreate(fakeWeb, "fweb", 4096, nullptr, 3, nullptr); delay(200); nv.putInt("t", 1);
+  fwBase = "http://127.0.0.1:8000/"; xTaskCreate(fakeWeb, "fweb", 4096, nullptr, 3, nullptr); delay(200); nv.putInt("t", 1); ask(CK_sock, "example.com"); ask(CK_sock, "www.google-analytics.com");
   platFwCheck(false); while (fw.st == FW_CHECKING) delay(20); CK("update offered", fw.st == FW_OFFER && fw.ver == "9.9.9");
   platFwInstall(); while (fw.st == FW_LOADING) delay(20); CK("corrupted update refused", fw.st == FW_IDLE && fw.msg == "Damaged download"); Serial.println(fw.msg.c_str());
   badSha = false; platFwCheck(false); while (fw.st == FW_CHECKING) delay(20); fw.deadline = nowMs() + 1500; draw(); fwTick(); CK("waits for the countdown", fw.st == FW_OFFER); uint32_t t0 = millis(); uint64_t n0 = nowMs(); delay(1600);
@@ -46,7 +46,7 @@ static void otaTest() {
 }
 static void qemuTest() {
   int stage = nv.getInt("t", 0); const char* run = esp_ota_get_running_partition()->label; Serial.printf("stage %d running %s\n", stage, run);
-  if (stage == 1) { CK("booted the new version", !strcmp(run, "app1")); CK("settings survived", cfg.fwTried == "9.9.9" && cfg.webpw == "k7m2p9xq"); nv.putInt("t", 2); delay(200); ESP.restart(); }   // restart before it is confirmed = simulated bad update
+  if (stage == 1) { Totals x = statTotals(); CK("statistics survived the update", x.total >= 2 && x.blocked >= 1); CK("booted the new version", !strcmp(run, "app1")); CK("settings survived", cfg.fwTried == "9.9.9" && cfg.webpw == "k7m2p9xq"); nv.putInt("t", 2); delay(200); ESP.restart(); }   // restart before it is confirmed = simulated bad update
   if (stage == 2) { CK("unconfirmed version rolled back", !strcmp(run, "app0")); CK("failed version not auto-installed again", !fwParse("9.9.9\nfw.bin\n1300000\n" + std::string(64, 'a') + "\n", false) && fwParse("9.9.9\nfw.bin\n1300000\n" + std::string(64, 'a') + "\n", true)); Serial.println("TEST DONE"); for (;;) delay(1000); }
   Network.begin(); cfg.webpw = "k7m2p9xq"; cfg.ssid = "x"; cfg.upstream = UP_CUSTOM; cfg.custom = inet_addr("127.0.0.1"); UPSTREAM_PORT = 5300; wst = WS_OK; cfg.fast = 1;
   xTaskCreate(fakeUp, "fake", 4096, nullptr, 7, nullptr);
@@ -96,8 +96,9 @@ static void qemuTest() {
   for (auto& p : pg) { draw(); uiTouch(true, p[0], p[1]); draw(); uiTouch(false, p[0], p[1]); draw(); } CK("all screens drawn", true);
   const char* au = "Authorization: Basic YWRtaW46azdtMnA5eHE=\r\n\r\n"; auto g = [&](const char* u) { return http((std::string("GET ") + u + " HTTP/1.1\r\n" + au).c_str()).compare(0, 12, "HTTP/1.1 200") == 0; };
   CK("web page", g("/")); CK("web state", g("/api/state")); CK("web log", g("/api/log")); CK("web login enforced", http("GET / HTTP/1.1\r\n\r\n").compare(0, 12, "HTTP/1.1 401") == 0);
+  { Totals x = statTotals(); uint32_t t0 = millis(); bool sv = statSave(); Serial.printf("saving statistics takes %u ms here\n", (unsigned)(millis() - t0)); statLoad(); Totals y = statTotals(); std::vector<LogE> v; statLog(v, false); Serial.printf("stats: saved %d, before %u/%u, after %u/%u, log %u\n", sv, (unsigned)x.total, (unsigned)x.blocked, (unsigned)y.total, (unsigned)y.blocked, (unsigned)v.size()); CK("statistics saved and loaded from flash", sv && x.total > 300 && x.total == y.total && x.blocked == y.blocked && v.size() == (size_t)NLOG); CK("nothing new, nothing written", !statSave()); cfg.theme = 3; cfg.font = 2; platSave(); cfg.theme = cfg.font = 0; load(); CK("theme and font saved", cfg.theme == 3 && cfg.font == 2); }
   ListBuilder* b = lbNew(); char l[48]; ok = b; for (int i = 0; ok && i < 30000; i++) { int n = sprintf(l, "0.0.0.0 t%d.gen.test\n", i); ok = lbFeed(b, l, n); if (i == 15000) CK("still blocking during update", ask(s, "www.google-analytics.com") == 0); }
-  ok = ok && lbCommit(b, 1800000000); if (b) lbFree(b); dnsFlushCache(); CK("new list written to flash", ok && blCount() == 30000 && blHas("t29999.gen.test") && !blHas("www.google-analytics.com")); blInit(); CK("new list found after restart", blCount() == 30000);
+  ok = ok && lbCommit(b, 1800000000); if (b) lbFree(b); dnsFlushCache(); CK("new list written to flash", ok && blCount() == 30000 && blHas("t29999.gen.test") && !blHas("www.google-analytics.com")); blInit(); CK("new list found after restart", blCount() == 30000); { Totals x = statTotals(); statLoad(); CK("statistics outlive a list update", statTotals().total >= 300 && x.total >= 300); ask(s, "example.com"); CK("and save again next to it", statSave()); }
   cfg.allow = {"allowed.test"}; platSave(); cfg.allow.clear(); load(); CK("settings saved", cfg.allow.size() == 1 && cfg.custom == inet_addr("127.0.0.1"));
   for (const char* n : {"dns", "dnstcp", "web", "loopTask"}) Serial.printf("stack spare %s: %u bytes\n", n, (unsigned)uxTaskGetStackHighWaterMark(xTaskGetHandle(n)));
   Serial.printf("heap free %u, lowest %u, largest block %u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap()); Serial.println("TEST DONE"); for (;;) delay(1000);

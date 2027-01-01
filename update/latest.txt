@@ -1,5 +1,5 @@
-1.3.1
-cyd-hole-1.3.1.bin
-1342592
-251acf3b911a65eff5cf0fb767e42cac86e6fca9ba778e071377f3fcb3fd32a4
-Fixes touch, which stopped working after the calibration screen. Smoother scrolling.
+1.4.0
+cyd-hole-1.4.0.bin
+1415456
+34b4d5c61e6a3189f7f5ba6f2e6b88ca20309da8d75e09a574efb612c9990e75
+Keeps statistics after restarts. Adds 8 themes and 5 fonts under Settings.

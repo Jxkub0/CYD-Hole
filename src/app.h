@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
-#define FW_VERSION "1.3.1"
+#define FW_VERSION "1.4.0"
 #define FW_BASE "https://raw.githubusercontent.com/Jxkub0/CYD-Hole/HEAD/update/"   // latest.txt + firmware files
 #define DEFAULT_LIST "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
 
@@ -18,6 +18,7 @@ struct Config {
   uint8_t bright = 200, sleepMin = 0, panel = 0;
   int16_t tzMin = 0;
   uint8_t colour = 0;                 // bit 0 inverted, bit 1 red/blue swapped
+  uint8_t theme = 0, font = 0;
   uint8_t rot = 0;                    // ROT_*
   uint8_t fast = 0;                   // display link: 0 = not asked yet, 1 = 40 MHz, 2 = 80 MHz (needed for a steady 60 fps)
   bool hasCal = false, calBoot = true, keepIp = false;
@@ -64,13 +65,17 @@ void statBuckets(Buck out[NBUCK]);                    // oldest first
 void statLog(std::vector<LogE>& out, bool blockedOnly); // newest first
 void statTop(std::vector<TopE>& out, bool blocked, size_t n);
 void statClients(std::vector<CliE>& out, size_t n);
-std::string clockStr(uint32_t upsec, bool secs);      // uptime second -> local clock text
+std::string clockStr(uint32_t epoch, bool secs);      // local clock text
+void statLoad();                      // after blInit()
+bool statSave();                      // false = nothing new to save
+void statClear();                     // also wipes the saved copies
 
 // ---- blocklist (blocklist.cpp)
 void blInit();
 bool blHas(const char* dom);
 uint32_t blCount();
 uint32_t blBuilt();
+uint32_t blEnd(int slot);             // bytes of the slot in use
 struct ListBuilder;
 ListBuilder* lbNew();
 bool lbFeed(ListBuilder*, const char* p, size_t n);   // false = list too large / flash error
@@ -134,7 +139,8 @@ int platFps();                        // during the last scroll, 0 = none yet
 std::string platPanelName();
 void platNextPanel();                 // switch to the other display chip
 extern int DNS_PORT, WEB_PORT;
-const uint32_t SLOT_SIZE = 0x98000;
+const uint32_t SLOT_SIZE = 0x98000, STAT_AREA = 0x10000;   // the end of each slot keeps copies of the statistics
 const uint8_t* slotPtr(int slot);
+bool slotRead(int slot, uint32_t off, void* p, uint32_t len);
 bool slotErase(int slot, uint32_t off, uint32_t len);
 bool slotWrite(int slot, uint32_t off, const void* p, uint32_t len);

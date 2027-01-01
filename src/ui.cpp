@@ -6,12 +6,30 @@
 #include <stdio.h>
 #include <math.h>
 #include <time.h>
-enum Page { P_DASH, P_LOG, P_TOP, P_BLOCK, P_SET, P_WIFI, P_KEY, P_CONN, P_CAL };
+enum Page { P_DASH, P_LOG, P_TOP, P_BLOCK, P_SET, P_WIFI, P_KEY, P_CONN, P_CAL, P_LOOK };
 enum Act { A_NONE, A_PAGE, A_LOGF, A_LOGROW, A_TOPTAB, A_TOPROW, A_DLGX, A_DLGALLOW, A_DLGDENY, A_DLGCLEAR, A_OFF, A_ON, A_WIFI, A_UP, A_UPD, A_BRI, A_SLEEP, A_TZM, A_TZP,
-  A_ROT, A_INV, A_CAL, A_BOOT, A_SCAN, A_NET, A_KEY, A_SHIFT, A_SYM, A_BK, A_SHOW, A_JOIN, A_BACK, A_CONNX, A_SWALLOW, A_CALB, A_KEEP, A_FWCHK, A_FWGO, A_FWNO, A_PANEL, A_FAST, A_FASTOK, A_FASTNO };
-// Navy-based and picked to survive the panel's 16-bit colour: neutral greys turn green/brown there.
-const uint32_t BG = 0x081018, PANEL = 0x182439, PANEL2 = 0x31456B, RAIL = 0x000408, HEAD = 0x101829, TXT = 0xFFFFFF, DIM = 0xADC2DE, LINE = 0x31415A,
-  CYAN = 0x0875B5, RED = 0xC6303A, AMBER = 0xB56D08, GREEN = 0x088A52, LRED = 0xFF7D7B, LGREEN = 0x42DB8C, LCYAN = 0x5AC7FF;
+  A_ROT, A_INV, A_CAL, A_BOOT, A_SCAN, A_NET, A_KEY, A_SHIFT, A_SYM, A_BK, A_SHOW, A_JOIN, A_BACK, A_CONNX, A_SWALLOW, A_CALB, A_KEEP, A_FWCHK, A_FWGO, A_FWNO, A_PANEL, A_FAST, A_FASTOK, A_FASTNO, A_LOOK, A_THEME, A_FONT, A_CLEAR };
+uint8_t fontIx = 0;
+// Colours are picked to survive the panel's 16-bit colour: neutral greys turn green/brown there, so every theme tints them.
+static uint32_t BG, PANEL, PANEL2, RAIL, HEAD, TXT, DIM, LINE, CYAN, RED, AMBER, GREEN, LRED, LGREEN, LCYAN;   // theme in use
+static uint32_t* const SLOT[] = {&BG, &PANEL, &PANEL2, &RAIL, &HEAD, &TXT, &DIM, &LINE, &CYAN, &RED, &AMBER, &GREEN, &LRED, &LGREEN, &LCYAN};
+static const uint32_t WHITE = 0xFFFFFF;   // on coloured buttons and tiles
+static const struct Theme { const char* name; uint32_t c[15]; } THEMES[] = {
+  {"Midnight", {0x081018, 0x182439, 0x31456B, 0x000408, 0x101829, 0xFFFFFF, 0xADC2DE, 0x31415A, 0x0875B5, 0xC6303A, 0xAD6508, 0x088A52, 0xFF7D7B, 0x42DB8C, 0x5AC7FF}},
+  {"Black",    {0x000000, 0x081018, 0x213452, 0x000000, 0x000000, 0xFFFFFF, 0xA5BAD6, 0x213452, 0x0869A5, 0xB5283A, 0xA56108, 0x087D4A, 0xFF7D7B, 0x42DB8C, 0x5AC7FF}},
+  {"Light",    {0xDEE7F7, 0xFFFFFF, 0xC6D3EF, 0xCED7EF, 0xFFFFFF, 0x101829, 0x425173, 0xC6D3EF, 0x0875B5, 0xC6303A, 0xAD6508, 0x088249, 0xB51C31, 0x006D39, 0x005D9C}},
+  {"Sand",     {0xF7E7CE, 0xFFF7E7, 0xE7CFA5, 0xEFD7B5, 0xFFF7E7, 0x391C10, 0x6B4931, 0xE7CFA5, 0x29758C, 0xB53D31, 0xA56110, 0x5A7931, 0xAD2821, 0x426110, 0x185D73}},
+  {"Purple",   {0x181029, 0x291C42, 0x4A387B, 0x080410, 0x211839, 0xFFFFFF, 0xC6B6E7, 0x4A3468, 0x7349C6, 0xC62D63, 0xAD611F, 0x188263, 0xFF82A5, 0x52DBA5, 0xBD9EFF}},
+  {"Forest",   {0x08140C, 0x102818, 0x295139, 0x000800, 0x081C10, 0xFFFFFF, 0xADD3BD, 0x294931, 0x187563, 0xB53831, 0x946508, 0x298239, 0xFF8A73, 0x63DB6B, 0x7BE3BD}},
+  {"Ember",    {0x180C08, 0x311810, 0x633829, 0x080400, 0x211008, 0xFFFFFF, 0xE7C3AD, 0x5A3021, 0xB54D18, 0xAD1C31, 0x946108, 0x5A7518, 0xFF8673, 0xB5D752, 0xFFAE42}},
+  {"Terminal", {0x000800, 0x001808, 0x00451A, 0x000000, 0x001000, 0x7BFF94, 0x39BE5A, 0x003C14, 0x006129, 0x8C2021, 0x5A5900, 0x00752D, 0xFF7152, 0x42FF6B, 0xADFF42}}};
+static const int THEME_N = sizeof THEMES / sizeof *THEMES;
+static void look() {
+  if (cfg.theme >= THEME_N) cfg.theme = 0;
+  if (cfg.font >= FONT_N) cfg.font = 0;
+  for (int i = 0; i < 15; i++) *SLOT[i] = THEMES[cfg.theme].c[i];
+  fontIx = cfg.font;
+}
 struct Hit { int16_t x, y, w, h; uint8_t act; int16_t arg; };
 static std::vector<Hit> hits; static Page page = P_DASH; static int scroll_ = 0, maxScroll = 0, view0 = 0, view1 = 0;
 static bool down_ = false, moved = false; static int tx, ty, scroll0; static int pAct = 0, pArg = 0; static Hit pHit;
@@ -25,7 +43,7 @@ static bool logBlocked = false; static int topTab = 0;
 static struct { bool on; std::string dom; uint32_t client, sec; uint16_t type; int st; } dlg;
 static struct { Totals t; Buck b[NBUCK]; std::vector<LogE> log; std::vector<TopE> top; std::vector<CliE> cli; int left; int wifi; } S;
 static std::vector<Net> nets; static bool scanning = false, shift_ = false, showPw = false; static int sym = 0; static std::string keyNet, keyBuf; static bool keyLock;
-static std::string prevSsid, prevPass; static uint64_t armBoot = 0;
+static std::string prevSsid, prevPass; static uint64_t armBoot = 0, armClear = 0;
 static void go(Page p) { page = p; scroll_ = 0; vel = 0; dlg.on = false; }
 static void hit(int x, int y, int w, int h, int act, int arg = 0) {
   if (y < gClip0()) { h -= gClip0() - y; y = gClip0(); }
@@ -34,8 +52,8 @@ static void hit(int x, int y, int w, int h, int act, int arg = 0) {
 }
 static bool pressed(int act, int arg) { return down_ && !moved && pAct == act && pArg == arg; }
 static void button(int x, int y, int w, int h, const char* s, uint32_t c, int act, int arg = 0, const Font& f = F14B) {
-  gRound(x, y, w, h, 4, c); if (pressed(act, arg)) gRound(x, y, w, h, 4, 0xFFFFFF, 50);
-  gText(x + w / 2, y + h / 2, s, f, TXT, AC, w - 6); hit(x, y, w, h, act, arg);
+  gRound(x, y, w, h, 4, c); uint32_t t = c == PANEL || c == PANEL2 ? TXT : WHITE; if (pressed(act, arg)) gRound(x, y, w, h, 4, t, 50);
+  gText(x + w / 2, y + h / 2, s, f, t, AC, w - 6); hit(x, y, w, h, act, arg);
 }
 static void firstPage() { if (cfg.ssid.empty()) { go(P_WIFI); platScan(); scanning = true; } else go(P_DASH); }
 // ---- touch calibration: four targets, least-squares fit, 20 s without a touch keeps the old calibration
@@ -104,7 +122,7 @@ void uiFrame() {
 }
 static void header(const char* title) {
   gRect(X0, 0, CW, 28, HEAD); gText(X0 + 10, 14, title, F14B, TXT);
-  std::string t = epochNow() ? clockStr(nowMs() / 1000, false) : ""; gText(SW - 8, 14, t.c_str(), F14, DIM, AR);
+  std::string t = epochNow() ? clockStr(epochNow(), false) : ""; gText(SW - 8, 14, t.c_str(), F14, DIM, AR);
   int x = SW - 8 - (t.empty() ? 0 : 44);
   gIcon(x - 8, 14, IC_wifi, I12, S.wifi == WS_OK ? DIM : LRED);
   const char* s = S.left ? "Disabled" : "Active"; uint32_t c = S.left ? LRED : LGREEN; int w = gWidth(F12, s);
@@ -116,23 +134,23 @@ static void rail() {
   for (int i = 0; i < 5; i++) {
     int x = port ? i * 48 : 0, y = port ? VB : i * 48, w = port ? 48 : 44; bool on = page == i;
     if (on) { gRect(x, y, w, 48, PANEL); if (port) gRect(x, y, w, 3, LCYAN); else gRect(x, y, 3, 48, LCYAN); }
-    if (pressed(A_PAGE, i)) gRect(x, y, w, 48, 0xFFFFFF, 30);
+    if (pressed(A_PAGE, i)) gRect(x, y, w, 48, TXT, 30);
     gIcon(x + (port ? 24 : 23), y + (port ? 25 : 24), ic[i], I18, i == P_BLOCK && S.left ? LRED : on ? TXT : DIM); hit(x, y, w, 48, A_PAGE, i);
   }
 }
-static void tile(int x, int y, uint32_t c, const char* label, const std::string& v, int ic, int act, int arg) {
-  int w = (W - 6) / 2, h = port ? 60 : 56; gRound(x, y, w, h, 4, c); gIcon(x + w - 26, y + h / 2 + 3, ic, I40, 0, 55);
-  gText(x + 9, y + 13, label, F12, 0xFFFFFF, AL, w - 12); gText(x + 9, y + h - 19, v.c_str(), gWidth(F26B, v.c_str()) > w - 14 ? F18B : F26B, 0xFFFFFF);
-  if (pressed(act, arg)) gRound(x, y, w, h, 4, 0xFFFFFF, 40);
+static void tile(int x, int y, uint32_t c, const char* label, const char* brief, const std::string& v, int ic, int act, int arg) {
+  int w = (W - 6) / 2; if (gWidth(F12, label) > w - 12) label = brief; int h = port ? 60 : 56; gRound(x, y, w, h, 4, c); gIcon(x + w - 26, y + h / 2 + 3, ic, I40, 0, 55);
+  gText(x + 9, y + 13, label, F12, WHITE, AL, w - 12); gText(x + 9, y + h - 19, v.c_str(), gWidth(F26B, v.c_str()) > w - 14 ? F18B : F26B, WHITE);
+  if (pressed(act, arg)) gRound(x, y, w, h, 4, WHITE, 40);
   hit(x, y, w, h, act, arg);
 }
 static void dash() {
   header("Dashboard"); char t[48]; uint32_t pc = S.t.total ? (uint64_t)S.t.blocked * 1000 / S.t.total : 0; sprintf(t, "%u.%u%%", (unsigned)pc / 10, (unsigned)pc % 10);
   int x2 = L + (W + 6) / 2, y2 = port ? 100 : 96;
-  tile(L, 34, CYAN, "Total queries", commas(S.t.total), IC_globe, A_PAGE, P_LOG);
-  tile(x2, 34, RED, "Queries blocked", commas(S.t.blocked), IC_hand, A_PAGE, 100 + P_LOG);
-  tile(L, y2, AMBER, port ? "Blocked share" : "Percentage blocked", t, IC_pie, A_PAGE, P_TOP);
-  tile(x2, y2, GREEN, "Domains on list", commas(blCount()), IC_book, A_PAGE, P_SET);
+  tile(L, 34, CYAN, "Total queries", "Queries", commas(S.t.total), IC_globe, A_PAGE, P_LOG);
+  tile(x2, 34, RED, "Queries blocked", "Blocked", commas(S.t.blocked), IC_hand, A_PAGE, 100 + P_LOG);
+  tile(L, y2, AMBER, "Percentage blocked", "Blocked share", t, IC_pie, A_PAGE, P_TOP);
+  tile(x2, y2, GREEN, "Domains on list", "Domains", commas(blCount()), IC_book, A_PAGE, P_SET);
   int y = port ? 166 : 158, h = VB - 5 - y, cx = (L + R) / 2, m = y + h / 2; gRound(L, y, W, h, 4, PANEL);
   if (S.wifi != WS_OK) { gText(cx, m - 11, "Wi-Fi not connected", F14B, LRED, AC); gText(cx, m + 10, "Trying again by itself", F12, DIM, AC); return; }
   if (!S.t.total) {
@@ -140,7 +158,7 @@ static void dash() {
     gText(cx, m + 24, "Queries will show up here.", F12, DIM, AC); return;
   }
   gText(L + 8, y + 10, port ? "24 hours" : "Last 24 hours", F12, TXT);
-  gRect(R - 138, y + 7, 7, 7, LGREEN); gText(R - 127, y + 10, "Allowed", F12, DIM); gRect(R - 74, y + 7, 7, 7, LRED); gText(R - 63, y + 10, "Blocked", F12, DIM);
+  { int b = R - 12 - gWidth(F12, "Blocked"), a = b - 22 - gWidth(F12, "Allowed"); gRect(a - 11, y + 7, 7, 7, LGREEN); gText(a, y + 10, "Allowed", F12, DIM); gRect(b - 11, y + 7, 7, 7, LRED); gText(b, y + 10, "Blocked", F12, DIM); }
   uint32_t mx = 1; Buck g[48] = {}; for (int i = 0; i < NBUCK; i++) { g[i / 3].total += S.b[i].total; g[i / 3].blocked += S.b[i].blocked; }
   for (auto& b : g) mx = std::max(mx, b.total);
   const int bw = port ? 4 : 5, gx = L + (W - bw * 48) / 2 + (port ? 0 : 4), y1 = y + h - 5, H = h - 27; gRect(gx, y1 - H, bw * 48 + 1, 1, LINE); gRect(gx, y1, bw * 48 + 1, 1, LINE);
@@ -200,10 +218,10 @@ static void blockPage() {
 }
 static void row(int i, const char* k, const std::string& v, int act, uint32_t vc = LCYAN) {
   int y = 34 + i * 36 - scroll_; if (y > view1 || y < -6) return; gRect(L, y, W - 2, 34, act && pressed(act, 0) ? PANEL2 : PANEL); gText(L + 10, y + 17, k, F14, TXT);
-  gText(R - 10, y + 17, v.c_str(), act ? F14B : F14, act ? vc : DIM, AR, W - 28 - gWidth(F14, k)); if (act) hit(L, y, W - 2, 34, act);
+  int w = W - 28 - gWidth(F14, k); const Font& f = act ? F14B : F14; gText(R - 10, y + 17, v.c_str(), gWidth(f, v.c_str()) > w ? F12 : f, act ? vc : DIM, AR, w); if (act) hit(L, y, W - 2, 34, act);
 }
 static void setPage() {
-  header("Settings"); static const char* const rot[] = {"Landscape", "Landscape, flipped", "Portrait", "Portrait, flipped"}; beginList(30, 4 + 20 * 36); int i = 0; char t[40];
+  header("Settings"); static const char* const rot[] = {"Landscape", "Landscape, flipped", "Portrait", "Portrait, flipped"}; beginList(30, 4 + 22 * 36); int i = 0; char t[40];
   row(i++, "DNS address", platIp() ? ipStr(platIp()) : "offline", 0);
   row(i++, "Web admin", platIp() ? (port ? "" : "http://") + ipStr(platIp()) : "offline", 0); row(i++, "Web login", "admin / " + cfg.webpw, 0);
   row(i++, "Wi-Fi", cfg.ssid.empty() ? "Set up" : cfg.ssid, A_WIFI);
@@ -214,11 +232,12 @@ static void setPage() {
   else if (u.empty() && blBuilt()) { time_t b = blBuilt(); struct tm m; gmtime_r(&b, &m); strftime(t, sizeof t, "%d %b %Y", &m); u = t; }
   row(i++, upd.busy ? "Updating list" : "Update blocklist", u, A_UPD);
   sprintf(t, "%d%%", (cfg.bright * 100 + 127) / 255); row(i++, "Brightness", t, A_BRI);
+  row(i++, "Theme and font", std::string(THEMES[cfg.theme].name) + (port ? "" : std::string(", ") + FONT_NAME[cfg.font]), A_LOOK);
   sprintf(t, "%d min", cfg.sleepMin); row(i++, "Screen off after", cfg.sleepMin ? t : "Never", A_SLEEP);
   { int y = 34 + i * 36 - scroll_; row(i++, "Time zone", "", 0); int a = abs(cfg.tzMin); sprintf(t, "UTC%c%d:%02d", cfg.tzMin < 0 ? '-' : '+', a / 60, a % 60);
-    int bw = port ? 32 : 40; if (y > 0 && y < view1) { button(R - 6 - 2 * bw - 72, y + 3, bw, 28, "-", PANEL2, A_TZM); button(R - 6 - bw, y + 3, bw, 28, "+", PANEL2, A_TZP); gText(R - 42 - bw, y + 17, t, F14B, LCYAN, AC); } }
+    int bw = port ? 32 : 40; if (y > 0 && y < view1) { button(R - 6 - 2 * bw - 72, y + 3, bw, 28, "-", PANEL2, A_TZM); button(R - 6 - bw, y + 3, bw, 28, "+", PANEL2, A_TZP); gText(R - 42 - bw, y + 17, t, gWidth(F14B, t) > 66 ? F12 : F14B, LCYAN, AC); } }
   row(i++, "Rotate screen", rot[cfg.rot], A_ROT); row(i++, "60 fps mode", cfg.fast == 2 ? "On" : "Off", A_FAST); row(i++, "Display type", platPanelName(), A_PANEL); row(i++, "Colours look wrong", cfg.colour ? "Variant " + std::to_string(cfg.colour) : "Normal", A_INV);
-  row(i++, "Calibrate touch", "Start", A_CAL); row(i++, "Calibrate at every start", cfg.calBoot ? "On" : "Off", A_CALB); row(i++, "Restart", armBoot > nowMs() ? "Tap again" : "Restart", A_BOOT, LRED);
+  row(i++, "Calibrate touch", "Start", A_CAL); row(i++, "Calibrate at every start", cfg.calBoot ? "On" : "Off", A_CALB); row(i++, "Reset statistics", armClear > nowMs() ? "Tap again" : "Reset", A_CLEAR, LRED); row(i++, "Restart", armBoot > nowMs() ? "Tap again" : "Restart", A_BOOT, LRED);
   { std::string m; { Lock l(G); m = fw.st == FW_CHECKING ? "Checking\xE2\x80\xA6" : fw.msg.empty() ? "Check now" : fw.msg; } row(i++, "Software " FW_VERSION, m, A_FWCHK); }
   sprintf(t, "%u KB", (unsigned)platHeap() / 1024); row(i++, "Free memory", t, 0);
   { int f = platFps(); sprintf(t, "%d fps", f); row(i++, "Last scroll", f ? t : "Not measured yet", 0); }
@@ -234,7 +253,7 @@ static void wifiPage() {
   beginList(34, nets.size() * 38);
   for (size_t i = 0; i < nets.size(); i++) {
     int y = 34 + i * 38 - scroll_; if (y > view1 || y < -10) continue; gRect(6, y, SW - 14, 36, pressed(A_NET, i) ? PANEL2 : PANEL); int q = nets[i].rssi;
-    gIcon(26, y + 18, IC_wifi, I18, q > -60 ? LGREEN : q > -75 ? 0xE0A030 : LRED); gText(48, y + 18, nets[i].ssid.c_str(), F14, TXT, AL, SW - 84);
+    gIcon(26, y + 18, IC_wifi, I18, q > -60 ? LGREEN : q > -75 ? AMBER : LRED); gText(48, y + 18, nets[i].ssid.c_str(), F14, TXT, AL, SW - 84);
     if (nets[i].lock) gIcon(SW - 24, y + 18, IC_lock, I12, DIM);
     hit(6, y, SW - 14, 36, A_NET, i);
   }
@@ -260,9 +279,9 @@ static void keyPage() {
     }
   }
   int sw = (SW - 7 * kw) / 2 - 4, y = k0 + 3 * kh, h = kh - 3, x = SW - sw - 1;
-  if (!sym) { gRound(1, y, sw, h, 4, shift_ ? CYAN : PANEL); gIcon(1 + sw / 2, y + h / 2, IC_shift, I12, TXT); hit(1, y, sw, kh, A_SHIFT); }
+  if (!sym) { gRound(1, y, sw, h, 4, shift_ ? CYAN : PANEL); gIcon(1 + sw / 2, y + h / 2, IC_shift, I12, shift_ ? WHITE : TXT); hit(1, y, sw, kh, A_SHIFT); }
   else button(1, y, sw, h, sym == 1 ? "1/2" : "2/2", PANEL, A_SHIFT, 0, F12);
-  gRound(x, y, sw, h, 4, pressed(A_BK, 0) ? RED : PANEL); gIcon(x + sw / 2, y + h / 2, IC_bksp, I18, TXT); hit(x, y, sw, kh, A_BK);
+  gRound(x, y, sw, h, 4, pressed(A_BK, 0) ? RED : PANEL); gIcon(x + sw / 2, y + h / 2, IC_bksp, I18, pressed(A_BK, 0) ? WHITE : TXT); hit(x, y, sw, kh, A_BK);
   y += kh; h = kh - 1; int a = SW * 3 / 16, b = SW * 43 / 320;
   button(1, y, a, h, sym ? "abc" : "#+=", PANEL, A_SYM); button(a + 5, y, SW - a - 2 * b - 14, h, "space", PANEL2, A_KEY, ' ', F12);
   button(SW - 2 * b - 5, y, b, h, ".", PANEL2, A_KEY, '.'); button(SW - b - 1, y, b, h, ",", PANEL2, A_KEY, ',');
@@ -320,10 +339,27 @@ static void fastDialog() {
   gRect(x + 12, e - 63, w, 3, LINE); gRect(x + 12, e - 63, w * s / TRY_S, 3, LCYAN);
   button(x + 12, e - 50, b, 40, "Keep it", GREEN, A_FASTOK); button(x + bw - 12 - b, e - 50, b, 40, "Switch back", PANEL2, A_FASTNO);
 }
+static void lookPage() {     // every choice is shown in its own colours or letters
+  bar("Theme and font", true); const int g = 6, w = (SW - 14 - g) / 2, h = 40, st = h + g; int tr = (THEME_N + 1) / 2, fr = (FONT_N + 1) / 2;
+  beginList(30, 48 + (tr + fr) * st); int y = 30 - scroll_;
+  auto cell = [&](int i, int y, bool sel, int act) { int x = 6 + i % 2 * (w + g); y += i / 2 * st; if (sel || pressed(act, i)) gRound(x - 2, y - 2, w + 4, h + 4, 6, sel ? LCYAN : DIM); else gRound(x - 1, y - 1, w + 2, h + 2, 5, PANEL2); hit(x, y, w, h, act, i); return std::make_pair(x, y); };
+  gText(8, y + 12, "Theme", F12, DIM); y += 24;
+  for (int i = 0; i < THEME_N; i++) {
+    auto& c = THEMES[i].c; auto p = cell(i, y, i == cfg.theme, A_THEME); gRound(p.first, p.second, w, h, 4, c[1]); gText(p.first + 10, p.second + 13, THEMES[i].name, F14B, c[5], AL, w - 32);
+    if (i == cfg.theme) gIcon(p.first + w - 14, p.second + 13, IC_check, I12, c[14]);
+    for (int k = 0, b = (w - 20) / 4; k < 4; k++) gRect(p.first + 10 + k * b, p.second + 27, b - 3, 6, c[8 + k]);
+  }
+  y += tr * st; gText(8, y + 12, "Font", F12, DIM); y += 24;
+  for (int i = 0; i < FONT_N; i++) {
+    auto p = cell(i, y, i == cfg.font, A_FONT); gRound(p.first, p.second, w, h, 4, PANEL); gText(p.first + 10, p.second + h / 2, FONT_NAME[i], TEXT[i][3], TXT);
+    if (i == cfg.font) gIcon(p.first + w - 14, p.second + h / 2, IC_check, I12, LCYAN);
+  }
+  endList();
+}
 void uiDraw() {
-  layout(); gBegin(); hits.clear(); gRect(0, 0, SW, SH, BG); maxScroll = 0; view0 = view1 = 0;
+  look(); layout(); gBegin(); hits.clear(); gRect(0, 0, SW, SH, BG); maxScroll = 0; view0 = view1 = 0;
   switch (page) {
-    case P_WIFI: wifiPage(); break; case P_KEY: keyPage(); break; case P_CONN: connPage(); break; case P_CAL: calPage(); break;
+    case P_WIFI: wifiPage(); break; case P_KEY: keyPage(); break; case P_CONN: connPage(); break; case P_CAL: calPage(); break; case P_LOOK: lookPage(); break;
     case P_DASH: dash(); break; case P_LOG: logPage(); break; case P_TOP: topPage(); break; case P_BLOCK: blockPage(); break; case P_SET: setPage(); break;
   }
   if (page <= P_SET) rail();
@@ -348,7 +384,10 @@ static void act(int a, int v) {
     case A_BRI: cfg.bright = cfg.bright > 230 ? 26 : cfg.bright > 170 ? 255 : cfg.bright > 100 ? 191 : cfg.bright > 40 ? 128 : 64; platDisplay(); platSave(); break;
     case A_SLEEP: cfg.sleepMin = cfg.sleepMin == 0 ? 1 : cfg.sleepMin == 1 ? 5 : cfg.sleepMin == 5 ? 15 : 0; platSave(); break;
     case A_TZM: if (cfg.tzMin > -720) cfg.tzMin -= 30; platSave(); break; case A_TZP: if (cfg.tzMin < 840) cfg.tzMin += 30; platSave(); break;
-    case A_ROT: { static const uint8_t next[] = {ROT_PORT, ROT_PORT2, ROT_LAND2, ROT_LAND}; cfg.rot = next[cfg.rot]; platDisplay(); platSave(); } break;   // a quarter turn each time case A_INV: cfg.colour = (cfg.colour + 1) & 3; platDisplay(); platSave(); break;
+    case A_ROT: { static const uint8_t next[] = {ROT_PORT, ROT_PORT2, ROT_LAND2, ROT_LAND}; cfg.rot = next[cfg.rot]; platDisplay(); platSave(); } break;   // a quarter turn each time
+    case A_LOOK: go(P_LOOK); break; case A_THEME: cfg.theme = v; platSave(); break; case A_FONT: cfg.font = v; platSave(); break;
+    case A_CLEAR: if (armClear > nowMs()) { armClear = 0; statClear(); S.log.clear(); S.top.clear(); S.cli.clear(); } else armClear = nowMs() + 3000; break;
+    case A_INV: cfg.colour = (cfg.colour + 1) & 3; platDisplay(); platSave(); break;
     case A_PANEL: platNextPanel(); break; case A_FAST: if (cfg.fast == 2) endFast(0); else tryFast(); break; case A_FASTOK: endFast(1); break; case A_FASTNO: endFast(0); break; case A_CAL: uiCalibrate(); break; case A_CALB: cfg.calBoot = !cfg.calBoot; platSave(); break; case A_KEEP: platKeepIp(!cfg.keepIp); break;
     case A_FWCHK: if (fw.st == FW_IDLE) platFwCheck(true); break; case A_FWGO: if (fw.st == FW_OFFER) platFwInstall(); break;
     case A_FWNO: { Lock l(G); if (fw.st == FW_OFFER) { fw.st = FW_IDLE; fw.snooze = nowMs() + 86400000ull; } } break; case A_BOOT: if (armBoot > nowMs()) platRestart(); armBoot = nowMs() + 3000; break;

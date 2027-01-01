@@ -67,14 +67,67 @@ bool blockingOn() { return blockingLeft() == 0; }
 void blockingDisable(int s) { Lock l(G); off_ = true; offUntil = s ? nowMs() + s * 1000ull : 0; }
 void blockingEnable() { Lock l(G); off_ = false; }
 // ---- stats
-static LogE lg[NLOG]; static uint32_t seq_ = 0;
-static TopE topB[NTOP], topA[NTOP]; static CliE cli[NCLI];
-static struct { uint16_t t, b, c; } bk[NBUCK]; static uint32_t curB = 0;
+// Times are epoch seconds. Until the clock is set they simply continue from the last saved moment, and clockSync() corrects them.
+static struct Stats { LogE lg[NLOG]; TopE topB[NTOP], topA[NTOP]; CliE cli[NCLI]; struct Bk { uint16_t t, b, c; } bk[NBUCK]; uint32_t seq, curB; } Z;
+static auto &lg = Z.lg; static auto &topB = Z.topB, &topA = Z.topA; static auto &cli = Z.cli; static auto &bk = Z.bk; static uint32_t &seq_ = Z.seq, &curB = Z.curB;
+static uint32_t clkOff = 0, bootSeq = 0, bootB = 0; static Stats::Bk bootBk; static bool synced = false;
+static uint32_t upSec() { return nowMs() / 1000; }
+static void clockSync() {      // what came in since the start moves to the real time, what was loaded stays where it is
+  uint32_t ep = epochNow(); if (!ep) return;
+  if (synced) { int d = ep - upSec() - clkOff; if (abs(d) > 1 && abs(d) < 30) clkOff += d; return; }   // follow the clock as it drifts
+  uint32_t was = upSec() + clkOff, d = ep - was; synced = true; clkOff += d;
+  for (auto& e : lg) if (e.seq > bootSeq) e.sec += d;
+  static Stats::Bk o[NBUCK]; memcpy(o, bk, sizeof o); memset(bk, 0, sizeof bk); uint32_t n = ep / 600;
+  auto put = [&](uint32_t b, const Stats::Bk& v) { if (b <= n && n - b < (uint32_t)NBUCK) { auto& x = bk[b % NBUCK]; x.t += v.t; x.b += v.b; x.c += v.c; } };
+  for (uint32_t k = 0; k < (uint32_t)NBUCK && k <= curB; k++) {
+    uint32_t b = curB - k; Stats::Bk v = o[b % NBUCK];
+    if (b == bootB) { put(b, bootBk); v.t -= bootBk.t; v.b -= bootBk.b; v.c -= bootBk.c; }
+    put(b >= bootB ? (uint32_t)((b * 600 + was % 600 + d) / 600) : b, v);
+  }
+  curB = n;
+}
 static void roll() {
-  uint32_t n = nowMs() / 600000;
+  clockSync(); uint32_t n = (upSec() + clkOff) / 600; if (n == curB) return;
+  if (n < curB && curB - n < 3) return;      // the clock was set back a little
   if (n - curB >= (uint32_t)NBUCK) memset(bk, 0, sizeof bk);
   else while (curB != n) { curB++; memset(&bk[curB % NBUCK], 0, sizeof bk[0]); }
   curB = n;
+}
+// Saved copies take turns through the reserved ends of both blocklist slots, which spreads the wear. The header goes last, so
+// losing power while saving leaves the copy before it. "key" ties them to this installation.
+struct SHdr { uint32_t magic, size, n, key, t, crc; };
+static const uint32_t SMAGIC = 0x31535943, COPY = 0x4000, SDATA = 64, PER = STAT_AREA / COPY, COPIES = PER * 2; static_assert(sizeof(Stats) + SDATA <= COPY, "stats too big");
+static uint32_t saveN = 0, savedSeq = 0;
+static uint32_t fnv(uint32_t h, const void* p, size_t n) { auto b = (const uint8_t*)p; while (n--) h = (h ^ *b++) * 16777619u; return h; }
+static uint32_t skey() { return fnv(2166136261u, cfg.webpw.data(), cfg.webpw.size()); }
+static uint32_t cOff(uint32_t i) { return SLOT_SIZE - STAT_AREA + i % PER * COPY; }
+static bool cFree(uint32_t i) { return blEnd(i / PER) <= SLOT_SIZE - STAT_AREA; }
+static uint32_t hsum(const SHdr& h, uint32_t c) { return fnv(c, &h, offsetof(SHdr, crc)); }
+void statLoad() {
+  Lock l(G); memset(&Z, 0, sizeof Z); clkOff = bootSeq = bootB = saveN = savedSeq = 0; bootBk = {}; synced = false; SHdr best = {}; static uint8_t b[512];
+  for (uint32_t i = 0; i < COPIES; i++) {    // read directly: the mapped view of the slots can lag behind what was written
+    SHdr h; int s = i / PER; if (!cFree(i) || !slotRead(s, cOff(i), &h, sizeof h) || h.magic != SMAGIC || h.size != sizeof Z || h.key != skey() || h.n % COPIES != i || h.n <= best.n) continue;
+    uint32_t c = 2166136261u; bool ok = true; for (uint32_t k = 0; ok && k < sizeof Z; k += sizeof b) { uint32_t n = std::min<uint32_t>(sizeof b, sizeof Z - k); ok = slotRead(s, cOff(i) + SDATA + k, b, n); c = fnv(c, b, n); }
+    if (ok && h.crc == hsum(h, c)) best = h;
+  }
+  uint32_t i = best.n % COPIES; if (!best.n || !slotRead(i / PER, cOff(i) + SDATA, &Z, sizeof Z)) { memset(&Z, 0, sizeof Z); curB = bootB = upSec() / 600; return; }
+  saveN = best.n; clkOff = best.t - upSec(); savedSeq = bootSeq = seq_; bootB = curB; bootBk = bk[curB % NBUCK];
+}
+bool statSave() {
+  static std::mutex one; std::lock_guard<std::mutex> o(one); static uint8_t b[512]; SHdr h = {SMAGIC, sizeof Z, 0, 0, 0, 0}; uint32_t sq;
+  { Lock l(G); if (seq_ == savedSeq) return false; roll(); sq = seq_; h.key = skey(); h.n = saveN + 1; }   // the number also picks the place
+  for (uint32_t k = 0; !cFree(h.n % COPIES); h.n++) if (k++ >= COPIES) return false;
+  uint32_t i = h.n % COPIES; int s = i / PER; uint32_t at = cOff(i), c = 2166136261u; for (uint32_t k = 0; k < COPY; k += 4096) if (!slotErase(s, at + k, 4096)) return false;
+  for (uint32_t k = 0; k < sizeof Z; k += sizeof b) {      // in pieces, so DNS never waits for the flash
+    uint32_t n = std::min<uint32_t>(sizeof b, sizeof Z - k); { Lock l(G); memcpy(b, (uint8_t*)&Z + k, n); h.t = upSec() + clkOff; }
+    c = fnv(c, b, n); if (!slotWrite(s, at + SDATA + k, b, n)) return false;
+  }
+  h.crc = hsum(h, c); if (!slotWrite(s, at, &h, sizeof h)) return false;
+  Lock l(G); saveN = h.n; savedSeq = sq; return true;
+}
+void statClear() {
+  { Lock l(G); roll(); uint32_t c = curB, s = seq_; memset(&Z, 0, sizeof Z); curB = c; seq_ = savedSeq = bootSeq = s; bootB = c; bootBk = {}; }   // numbering goes on: DNS answers may still be under way
+  for (uint32_t i = 0; i < COPIES; i++) if (cFree(i)) for (uint32_t k = 0; k < COPY; k += 4096) slotErase(i / PER, cOff(i) + k, 4096);
 }
 static void inc(uint16_t& v) { if (v != 0xFFFF) v++; }
 static void cpDom(char* d, const char* s) {
@@ -94,7 +147,7 @@ static void topAdd(TopE* t, const char* dom) {
 uint32_t statAdd(const char* dom, uint16_t type, uint32_t client, St st) {
   Lock l(G); roll(); auto& b = bk[curB % NBUCK]; bool bl = stBlocked(st);
   inc(b.t); if (bl) inc(b.b); if (st == ST_CACHE) inc(b.c);
-  LogE& e = lg[++seq_ % NLOG]; e.seq = seq_; e.sec = nowMs() / 1000; e.client = client; e.type = type; e.st = st; cpDom(e.dom, dom);
+  LogE& e = lg[++seq_ % NLOG]; e.seq = seq_; e.sec = upSec() + clkOff; e.client = client; e.type = type; e.st = st; cpDom(e.dom, dom);
   topAdd(bl ? topB : topA, dom);
   int m = 0;
   for (int i = 0; i < NCLI; i++) {
@@ -113,7 +166,7 @@ Totals statTotals() { Lock l(G); roll(); Totals t = {0, 0, 0}; for (auto& b : bk
 void statBuckets(Buck* o) { Lock l(G); roll(); for (int i = 0; i < NBUCK; i++) { auto& b = bk[(curB + 1 + i) % NBUCK]; o[i] = {b.t, std::min(b.b, b.t)}; } }
 void statLog(std::vector<LogE>& o, bool bo) {
   Lock l(G); o.clear();
-  for (uint32_t i = 0; i < (uint32_t)NLOG && i < seq_; i++) { LogE& e = lg[(seq_ - i) % NLOG]; if (!bo || stBlocked(e.st)) o.push_back(e); }
+  for (uint32_t i = 0; i < (uint32_t)NLOG && i < seq_; i++) { LogE& e = lg[(seq_ - i) % NLOG]; if (!e.seq) break; if (!bo || stBlocked(e.st)) o.push_back(e); }
 }
 void statTop(std::vector<TopE>& o, bool b, size_t n) {
   Lock l(G); TopE* t = b ? topB : topA; uint8_t ix[NTOP]; int c = 0;
@@ -131,8 +184,8 @@ const char* typeName(uint16_t t, char* tmp) {
     case 16: return "TXT"; case 33: return "SRV"; case 5: return "CNAME"; case 6: return "SOA"; case 2: return "NS"; case 255: return "ANY"; }
   sprintf(tmp, "TYPE%u", t); return tmp;
 }
-std::string clockStr(uint32_t up, bool secs) {
-  uint32_t ep = epochNow(), u = nowMs() / 1000, t = ep ? ep - (u - up) + cfg.tzMin * 60 : up; char b[16];
+std::string clockStr(uint32_t ep, bool secs) {
+  if (ep < 1700000000) return "--:--"; uint32_t t = ep + cfg.tzMin * 60; char b[16];   // the clock was not set yet
   if (secs) snprintf(b, 16, "%02u:%02u:%02u", (unsigned)(t / 3600 % 24), (unsigned)(t / 60 % 60), (unsigned)(t % 60));
   else snprintf(b, 16, "%02u:%02u", (unsigned)(t / 3600 % 24), (unsigned)(t / 60 % 60));
   return b;

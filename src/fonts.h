@@ -3,5 +3,14 @@
 #include <stdint.h>
 struct Glyph{uint32_t off;uint8_t w,h;int8_t x,y;uint16_t adv;};
 struct Font{const uint8_t*bits;const Glyph*gl;uint16_t n;uint8_t cap;};
-extern const Font F12,F14,F14B,F18B,F26B,I12,I18,I40;
+const int FONT_N=5;
+extern const Font TEXT[FONT_N][5];
+extern const char*const FONT_NAME[FONT_N];
+extern uint8_t fontIx;   // family in use
+#define F12 (TEXT[fontIx][0])
+#define F14 (TEXT[fontIx][1])
+#define F14B (TEXT[fontIx][2])
+#define F18B (TEXT[fontIx][3])
+#define F26B (TEXT[fontIx][4])
+extern const Font I12,I18,I40;
 enum Icon{IC_gauge,IC_list,IC_trophy,IC_power,IC_gear,IC_globe,IC_hand,IC_pie,IC_book,IC_shield,IC_wifi,IC_lock,IC_back,IC_check,IC_xmark,IC_pause,IC_sync,IC_up,IC_down,IC_shift,IC_bksp,IC_eye,IC_eyeno,IC_play,IC_minus,IC_plus,IC_ban,IC_clock};

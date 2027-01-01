@@ -26,17 +26,17 @@ std::string platMac() { return WiFi.macAddress().c_str(); }
 uint32_t platIp() { return WiFi.localIP(); }
 uint32_t platGateway() { return WiFi.gatewayIP(); }
 int platRssi() { return WiFi.RSSI(); }
-void platRestart() { delay(200); ESP.restart(); }
+void platRestart() { statSave(); delay(200); ESP.restart(); }
 
 // ---- settings
 static std::string joinL(const std::vector<std::string>& v) { std::string o; for (auto& s : v) o += s + "\n"; return o; }
 static std::vector<std::string> splitL(const String& s) { std::vector<std::string> v; std::string c; for (size_t i = 0; i < s.length(); i++) if (s[i] == '\n') { if (!c.empty()) v.push_back(c); c.clear(); } else c += s[i]; return v; }
 static void putS(const char* k, const std::string& v) { if (nv.getString(k, "") != v.c_str()) nv.putString(k, v.c_str()); }   // skip unchanged keys, saves flash
 // Fixed size with spare room, so newer and older firmware can read each other's settings. Only use up "spare".
-struct Blob { uint32_t cu, ip, gw, mask; float cal[6]; int16_t tz; uint8_t up, br, sl, inv, fl, hc, cb, ki, pn, fa; uint8_t spare[68]; };
+struct Blob { uint32_t cu, ip, gw, mask; float cal[6]; int16_t tz; uint8_t up, br, sl, inv, fl, hc, cb, ki, pn, fa, th, fo; uint8_t spare[66]; };
 void platSave() {
   Lock l(G); putS("ssid", cfg.ssid); putS("pass", cfg.pass); putS("webpw", cfg.webpw); putS("allow", joinL(cfg.allow)); putS("deny", joinL(cfg.deny)); putS("lists", joinL(cfg.lists));
-  Blob b = {}; b.cu = cfg.custom; b.tz = cfg.tzMin; b.up = cfg.upstream; b.br = cfg.bright; b.sl = cfg.sleepMin; b.inv = cfg.colour; b.fl = cfg.rot; b.hc = cfg.hasCal; b.cb = cfg.calBoot; b.ki = cfg.keepIp; b.pn = cfg.panel; b.fa = cfg.fast;
+  Blob b = {}; b.cu = cfg.custom; b.tz = cfg.tzMin; b.up = cfg.upstream; b.br = cfg.bright; b.sl = cfg.sleepMin; b.inv = cfg.colour; b.fl = cfg.rot; b.hc = cfg.hasCal; b.cb = cfg.calBoot; b.ki = cfg.keepIp; b.pn = cfg.panel; b.fa = cfg.fast; b.th = cfg.theme; b.fo = cfg.font;
   b.ip = cfg.ip; b.gw = cfg.gw; b.mask = cfg.mask; memcpy(b.cal, cfg.cal, sizeof b.cal); nv.putBytes("cfg2", &b, sizeof b); putS("fwtried", cfg.fwTried);
 }
 static void load() {
@@ -44,7 +44,7 @@ static void load() {
   cfg.ssid = g("ssid"); cfg.pass = g("pass"); cfg.webpw = g("webpw"); cfg.allow = splitL(nv.getString("allow", "")); cfg.deny = splitL(nv.getString("deny", "")); cfg.lists = splitL(nv.getString("lists", ""));
   cfg.fwTried = g("fwtried"); Blob b;
   if (nv.getBytes("cfg2", &b, sizeof b) == sizeof b) {
-    cfg.custom = b.cu; cfg.tzMin = b.tz; cfg.upstream = b.up < UP_N ? b.up : 0; cfg.bright = b.br < 20 ? 20 : b.br; cfg.sleepMin = b.sl; cfg.colour = b.inv & 3; cfg.rot = b.fl & 3; cfg.hasCal = b.hc; cfg.calBoot = b.cb; cfg.keepIp = b.ki; cfg.fast = b.fa < 3 ? b.fa : 0; cfg.panel = b.pn < PANEL_N ? b.pn : 0;
+    cfg.custom = b.cu; cfg.tzMin = b.tz; cfg.upstream = b.up < UP_N ? b.up : 0; cfg.bright = b.br < 20 ? 20 : b.br; cfg.sleepMin = b.sl; cfg.colour = b.inv & 3; cfg.rot = b.fl & 3; cfg.hasCal = b.hc; cfg.calBoot = b.cb; cfg.keepIp = b.ki; cfg.fast = b.fa < 3 ? b.fa : 0; cfg.theme = b.th; cfg.font = b.fo; cfg.panel = b.pn < PANEL_N ? b.pn : 0;
     cfg.ip = b.ip; cfg.gw = b.gw; cfg.mask = b.mask; memcpy(cfg.cal, b.cal, sizeof b.cal);
   }
   if (cfg.lists.empty()) cfg.lists = {DEFAULT_LIST};
@@ -52,6 +52,7 @@ static void load() {
 
 // ---- blocklist flash
 const uint8_t* slotPtr(int s) { return pmap[s]; }
+bool slotRead(int s, uint32_t o, void* p, uint32_t n) { return esp_partition_read(part[s], o, p, n) == ESP_OK; }
 bool slotErase(int s, uint32_t o, uint32_t n) { return esp_partition_erase_range(part[s], o, n) == ESP_OK; }
 bool slotWrite(int s, uint32_t o, const void* p, uint32_t n) { return esp_partition_write(part[s], o, p, n) == ESP_OK; }
 
@@ -148,7 +149,7 @@ static const char* fwInstall() {
 }
 static void fwTask(void*) {
   const char* e = fwInstall();
-  if (!e) { fw.st = FW_REBOOT; delay(1500); ESP.restart(); }
+  if (!e) { fw.st = FW_REBOOT; statSave(); delay(1500); ESP.restart(); }
   { Lock l(G); cfg.fwTried.clear(); platSave(); fw.msg = e; fw.st = FW_IDLE; } nextFw = nowMs() / 1000 + 3600; vTaskDelete(nullptr);   // download problem: offer again later
 }
 void platFwInstall() {
@@ -203,7 +204,7 @@ void setup() {
     esp_partition_mmap_handle_t h; part[s] = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x99, s ? "listb" : "lista");
     if (!part[s] || esp_partition_mmap(part[s], 0, SLOT_SIZE, ESP_PARTITION_MMAP_DATA, (const void**)&pmap[s], &h) != ESP_OK) { Serial.println("blocklist partition missing: flash the full image at 0x0"); for (;;) delay(1000); }
   }
-  blInit(); Serial.printf("blocklist: %u domains, doubleclick.net %s\n", (unsigned)blCount(), blHas("doubleclick.net") ? "blocked" : "not blocked");
+  blInit(); statLoad(); Serial.printf("blocklist: %u domains, doubleclick.net %s\n", (unsigned)blCount(), blHas("doubleclick.net") ? "blocked" : "not blocked");
 #ifdef QEMU_TEST
   qemuTest(); return;
 #endif
@@ -241,6 +242,8 @@ void loop() {
   if (cfg.sleepMin && !asleep && now - lastTouch > cfg.sleepMin * 60000ull) { asleep = true; lcdp->setBrightness(0); }
   bool moving = uiScrolling(); if (!asleep && (dirty || now - lastDraw > 1000)) { static int b = 0; if (!dirty) band = b = b % G_BANDS + 1; draw(); lastDraw = nowMs(); }   // idle redraws also resend a part of the screen in turn, which clears any glitch without a hitch
   countFps(moving && !asleep);
+  // Statistics: first after a minute, then every 5 (flash wears out), and not while someone is using the screen: erasing halts everything briefly.
+  static uint64_t nextSave = 60000; if (now > nextSave && now - lastTouch > 3000 && fw.st < FW_OFFER) { statSave(); nextSave = now + 300000; }
   static uint64_t lastTry = 0;
   if (wst != WS_OK && !cfg.ssid.empty() && !scanReq && now - downSince > 20000 && now - lastTry > 30000) { lastTry = now; int keep = wst; WiFi.reconnect(); wst = keep; }
   if (wst == WS_OK && epochNow() && !upd.busy && fw.st == FW_IDLE && now / 1000 > nextUpd && now > 300000 && epochNow() - blBuilt() > 7 * 86400u) platUpdateLists();   // weekly

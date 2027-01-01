@@ -7,7 +7,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 struct H5 { uint8_t b[5]; bool operator<(const H5& o) const { return memcmp(b, o.b, 5) < 0; } bool operator==(const H5& o) const { return !memcmp(b, o.b, 5); } };
-const uint32_t MAGIC = 0x31485943, MAXRUN = 200, DATA = 4096, CAP = (SLOT_SIZE - DATA) / 5;
+const uint32_t MAGIC = 0x31485943, MAXRUN = 200, DATA = 4096, CAP = (SLOT_SIZE - STAT_AREA - DATA) / 5, OLDCAP = (SLOT_SIZE - DATA) / 5;   // OLDCAP: lists written before 1.4.0 may be longer
 struct Hdr { uint32_t magic, seq, count, nruns, wild, built, ends[MAXRUN], crc; };
 static std::atomic<int> active{-1};
 static uint32_t sum(const Hdr& h) { uint32_t x = 2166136261u; auto p = (const uint8_t*)&h; for (size_t i = 0; i < offsetof(Hdr, crc); i++) x = (x ^ p[i]) * 16777619u; return x; }
@@ -24,9 +24,10 @@ static bool find(const uint8_t* slot, const uint32_t* ends, uint32_t nruns, cons
   return false;
 }
 static const Hdr* hdr(int s) { return (const Hdr*)slotPtr(s); }
-static bool valid(int s) { auto h = hdr(s); return h->magic == MAGIC && h->nruns <= MAXRUN && h->count <= CAP && h->crc == sum(*h); }
+static bool valid(int s) { auto h = hdr(s); return h->magic == MAGIC && h->nruns <= MAXRUN && h->count <= OLDCAP && h->crc == sum(*h); }
 void blInit() { int a = -1; for (int s = 0; s < 2; s++) if (valid(s) && (a < 0 || hdr(s)->seq > hdr(a)->seq)) a = s; active = a; }
 uint32_t blCount() { int a = active; return a < 0 ? 0 : hdr(a)->count; }
+uint32_t blEnd(int s) { return valid(s) ? DATA + hdr(s)->count * 5 : 0; }
 uint32_t blBuilt() { int a = active; return a < 0 ? 0 : hdr(a)->built; }
 bool blHas(const char* dom) {
   int a = active; if (a < 0) return false; auto h = hdr(a); size_t n = strlen(dom);

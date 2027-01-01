@@ -12,12 +12,13 @@
 #include <unistd.h>
 int DNS_PORT = 5353, WEB_PORT = 8080; extern int UPSTREAM_PORT; static uint8_t fl[2][SLOT_SIZE]; static uint64_t skew = 86400000ull; static int wst = WS_OK; static uint32_t myip;
 uint64_t nowMs() { return skew + std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-uint32_t epochNow() { return time(0); } uint32_t rnd() { return random(); }
+static long eskew = 0; static bool clockOk = true; uint32_t epochNow() { return clockOk ? time(0) + eskew : 0; } uint32_t rnd() { return random(); }
 void platSave() {} uint32_t platIp() { return myip; } uint32_t platGateway() { return inet_addr("127.0.0.1"); }
 std::string platMac() { return "AA:BB:CC:00:11:22"; } int platRssi() { return -52; } uint32_t platHeap() { return 118 * 1024; }
 void platScan() {} bool platScanDone(std::vector<Net>& o) { o = {{"HomeNetwork", -48, true}, {"HomeNetwork-Guest", -55, false}, {"Upstairs 2.4G", -66, true}, {"Printer-Setup", -72, false}, {"Neighbour", -84, true}, {"Cafe", -88, true}}; return true; }
 void platConnect() {} int platWifiState() { return wst; } std::string platPanelName() { return "Type A"; } void platNextPanel() {} void platFwCheck(bool) {} void platFwInstall() { fw.st = FW_LOADING; fw.pct = 63; } void platKeepIp(bool on) { cfg.keepIp = on; } void platRestart() {}
 const uint8_t* slotPtr(int s) { return fl[s]; }
+bool slotRead(int s, uint32_t o, void* p, uint32_t n) { memcpy(p, fl[s] + o, n); return true; }
 bool slotErase(int s, uint32_t o, uint32_t n) { memset(fl[s] + o, 255, n); return true; }
 bool slotWrite(int s, uint32_t o, const void* p, uint32_t n) { for (uint32_t i = 0; i < n; i++) fl[s][o + i] &= ((const uint8_t*)p)[i]; return true; }  // NOR semantics
 static std::string slurp(const char* f) { std::ifstream i(f, std::ios::binary); return {std::istreambuf_iterator<char>(i), {}}; }
@@ -57,6 +58,9 @@ int main(int c, char** v) {
     else if (k == "manifest") { std::string m; std::getline(s, m); for (char& c : m) if (c == '|') c = '\n'; std::cout << fwParse(m.substr(1), false) << " "; }
     else if (k == "fw") { fwTick(); std::cout << fw.st << " " << fw.msg << " "; } else if (k == "fwidle") fw.st = FW_IDLE; else if (k == "tried") s >> cfg.fwTried; else if (k == "rot") { int r; s >> r; cfg.rot = r; platDisplay(); }
     else if (k == "fast") { int f; s >> f; cfg.fast = f; } else if (k == "link") { frame(); verify(); std::cout << link_ << " " << (int)cfg.fast << " " << bad << " "; }
+    else if (k == "save") std::cout << statSave() << " "; else if (k == "clock") s >> clockOk; else if (k == "off") { int m; s >> m; eskew += m * 60; } else if (k == "load") statLoad(); else if (k == "clear") statClear(); else if (k == "flip") fl[s >> std::ws ? std::stoi(l.substr(5)) >> 20 : 0][std::stoi(l.substr(5)) & 0xFFFFF] ^= 1;
+    else if (k == "cfg") std::cout << (int)cfg.theme << " " << (int)cfg.font << " " << (int)cfg.colour << " "; else if (k == "look") { int a, b; s >> a >> b; cfg.theme = a; cfg.font = b; }
+    else if (k == "stats") { Totals t = statTotals(); static Buck b[NBUCK]; statBuckets(b); std::vector<LogE> g; statLog(g, false); std::vector<TopE> p; statTop(p, true, 3); std::vector<CliE> c; statClients(c, 9); std::cout << t.total << " " << t.blocked << " " << t.cached << " log " << g.size() << " " << (g.empty() ? 0 : (long)epochNow() - (long)g.back().sec) << " " << (g.empty() ? 0 : (long)epochNow() - (long)g[0].sec) << " top " << (p.empty() ? "-" : p[0].dom) << " " << (p.empty() ? 0 : p[0].count) << " cli " << c.size() << " at"; for (int i = 0; i < NBUCK; i++) if (b[i].total) std::cout << " " << NBUCK - 1 - i << ":" << b[i].total; std::cout << " "; }
     else if (k == "frame") frame(); else if (k == "inlist") std::cout << cfg.allow.size() << " " << cfg.deny.size() << " "; else if (k == "page") { frame(); verify(); std::cout << cfg.rot << " " << fw.st << " " << bad << " "; }
     else if (k == "jitter") { int x, y; s >> x >> y; frame(); uiTouch(true, x, y); for (int i = 0; i < 8; i++) { uiTouch(true, x + (i % 3 - 1) * 9, y + (i % 2 ? 9 : -9)); frame(); } uiTouch(false, x, y); frame(); }
     else if (k == "flick") {   // flick x y0 speed(px/frame) : finger for 10 frames, then coasting. Prints what each frame costs.
